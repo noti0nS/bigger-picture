@@ -1,0 +1,54 @@
+# Tests and packages on Windows. A tag such as v0.9.0 also gets a draft release with the package:
+# installed copies only see it once the draft is published.
+name: Package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME and Cargo.toml says $version." }
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Package
+        shell: pwsh
+        run: ./tools/Package.ps1
+      # Windows PowerShell 5.1, as on people's PCs. Nothing here touches Steam.
+      - name: Try the package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:RUNNER_TEMP\try"
+          Expand-Archive target\package\TV-Mode-windows-x64.zip $dir
+          & "$dir\TV-Mode-windows-x64\Install.ps1" -Folder "$dir\TVMode" -NoPrompt -NoSteamLayout -NoShortcut -NoStart
+          $devices = & "$dir\TVMode\TV Mode.exe" --devices | Out-String
+          $devices
+          if (-not ($devices | ConvertFrom-Json).version) { throw 'The program did not answer.' }
+          New-Item -ItemType Directory "$dir\steam" | Out-Null
+          & "$dir\TVMode\Apply-SteamLayout.ps1" -SteamDir "$dir\steam" -Account 1 -OutDir "$dir\layout"
+          foreach ($t in 'controller_xbox360', 'controller_xboxone', 'controller_ps5') {
+              if (-not (Select-String -Quiet 'F5, Keyboard' "$dir\layout\$t.vdf")) { throw "No desktop layout for $t." }
+              if (-not (Select-String -Quiet 'F9, TV Mode menu' "$dir\layout\chords_$t.vdf")) { throw "No Xbox button layout for $t." }
+          }
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME --draft --verify-tag --title "Bigger Picture $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes "" target/package/TV-Mode-windows-x64.zip target/package/TV-Mode-windows-x64.zip.sha256
