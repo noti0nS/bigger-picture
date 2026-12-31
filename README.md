@@ -21,7 +21,7 @@ Bigger Picture used to be called TV Mode. The program, its folder and the downlo
 
 ## Controller
 
-The names below are the Xbox ones. On a **DualSense**, by cable or Bluetooth:
+The names below are the Xbox ones. The program shows the buttons of the controller you used last, so on a **DualSense**, by cable or Bluetooth, you see its own symbols:
 
 | Xbox | A | B | X | Y | Xbox | Menu | View | LB, RB | LT, RT |
 |---|---|---|---|---|---|---|---|---|---|
@@ -90,6 +90,8 @@ The controller keyboard offers three words above its keys. Press up on the D-pad
 
 There is no AI in this: it uses a list of common words in your language, and counts the words you type on this keyboard and which one follows which. The count is in `words.json`, beside the program, and is never sent anywhere. Nothing is learned in a field that Windows says is for a password, and nothing with a digit in it. A few programs do not tell Windows that a field is for a password. **Settings**, **Keyboard** turns the words or the learning off, and **Erase words** forgets them. Japanese, Korean and Chinese have no list of words.
 
+The language of the words and of dictation is chosen in **Settings**, **Keyboard**, apart from the language of the program. By itself it follows the region set in Windows. Dictation needs the right one: told another, it translates or writes nonsense.
+
 **Dictation** is off until you turn it on there. Then press L3 on the keyboard and speak: the text goes in when you stop, A ends it sooner and B cancels. It works without the internet: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) writes it down on your PC, and the recording is never saved. The words count as typed, so they are learned too if learning is on. Turning it on downloads whisper.cpp (8 MB) and a voice model, **Fast** (60 MB) or **Precise** (190 MB), each checked against a known SHA-256, into the `voice` folder beside the program. Delete that folder to have the space back.
 
 ### Games
@@ -142,6 +144,7 @@ Needs Rust 1.95 or newer with the Visual Studio C++ build tools.
 - `src/suggest.rs`, `words/`: the words it offers, and what it learns
 - `src/field.rs`: whether the field being typed in is for a password
 - `src/voice.rs`: dictation: the download, the microphone and whisper.cpp
+- `src/glyph.rs`: the names and symbols of the buttons, for the controller in use
 - `src/dualsense.rs`: reading the PlayStation 5 controller, which XInput does not know
 - `src/room.rs`: the first screen, with the TV, the headset and their cables
 - `src/i18n.rs`, `lang/`: the languages. The English sentence is the key; `--lang de` looks at one

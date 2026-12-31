@@ -1,6 +1,7 @@
 //! The screens for your own shortcuts: the list of buttons, and choosing what one does.
 use crate::engine::Cmd;
-use crate::i18n::{t, tf};
+use crate::glyph;
+use crate::i18n::{t, tb, tbf, tf};
 use crate::shortcuts::{self, Action, BUTTONS, Button, Shortcut, TASKS, Task};
 use crate::theme::*;
 use crate::ui::App;
@@ -137,14 +138,14 @@ fn list(s: &App, k: &Kit) -> El {
         let mut buttons = row().gap(8.0).center_y();
         if set.is_some() {
             buttons = buttons
-                .child(Press::new(t("Try")).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).help(tf("Try Xbox + {name}", &[("name", t(name))])).on_press(move |a: &mut App| a.tell(Cmd::Run(b))).build(k).key(format!("try-{name}")))
-                .child(Press::new(t("Remove")).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).help(tf("Remove Xbox + {name}", &[("name", t(name))])).on_press(move |a: &mut App| a.change(|c| c.shortcuts.retain(|s| s.button != b))).build(k).key(format!("remove-{name}")));
+                .child(Press::new(t("Try")).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).help(tbf("Try Xbox + {name}", &[("name", &tb(name))])).on_press(move |a: &mut App| a.tell(Cmd::Run(b))).build(k).key(format!("try-{name}")))
+                .child(Press::new(t("Remove")).variant(ButtonVariant::Ghost).control_size(ControlSize::Large).help(tbf("Remove Xbox + {name}", &[("name", &tb(name))])).on_press(move |a: &mut App| a.change(|c| c.shortcuts.retain(|s| s.button != b))).build(k).key(format!("remove-{name}")));
         }
         buttons = buttons.child(
             Press::new(if set.is_some() { t("Change") } else { t("Choose") })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Large)
-                .help(tf("Choose what Xbox + {name} does", &[("name", t(name))]))
+                .help(tbf("Choose what Xbox + {name} does", &[("name", &tb(name))]))
                 .on_press(move |a: &mut App| choose(a, b))
                 .build(k)
                 .key(format!("choose-{name}")),
@@ -157,7 +158,7 @@ fn list(s: &App, k: &Kit) -> El {
                 .py(10.0)
                 .gap(16.0)
                 .center_y()
-                .child(row().min_w(190.0).child(pill(format!("Xbox + {}", t(name)))))
+                .child(row().min_w(190.0).child(pill(format!("{} + {}", glyph::name("Xbox"), tb(name)))))
                 .child(text(what).w(0.0).grow(1.0).font(label()).color(if set.is_some() { *INK } else { *INK_3 }).max_lines(1))
                 .child(buttons),
         );
@@ -167,7 +168,7 @@ fn list(s: &App, k: &Kit) -> El {
         .w_full()
         .pt(24.0)
         .gap(28.0)
-        .child(header(k, t("Your shortcuts").into(), t("Hold the Xbox button, then press the other one. Works on the desktop and in Big Picture."), t("Back"), |a| a.shortcuts.open = false))
+        .child(header(k, t("Your shortcuts").into(), &tb("Hold the Xbox button, then press the other one. Works on the desktop and in Big Picture."), t("Back"), |a| a.shortcuts.open = false))
         .child(p)
 }
 
@@ -190,7 +191,7 @@ fn choosing(s: &App, k: &Kit, b: Button) -> El {
         .w_full()
         .pt(24.0)
         .gap(24.0)
-        .child(header(k, format!("Xbox + {}", b.label()), t("Choose what it does."), t("Cancel"), |a| a.shortcuts.choosing = None))
+        .child(header(k, format!("{} + {}", glyph::name("Xbox"), b.label()), t("Choose what it does."), t("Cancel"), |a| a.shortcuts.choosing = None))
         .child(row().child(kinds))
         .child(content)
 }

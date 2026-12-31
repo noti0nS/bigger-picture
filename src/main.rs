@@ -10,6 +10,7 @@ mod games;
 mod games_page;
 mod help;
 mod i18n;
+mod glyph;
 mod keyboard;
 mod note;
 mod overlay;
@@ -45,6 +46,11 @@ fn main() {
             std::process::exit(1);
         }
         args.drain(i..i + 2);
+    }
+    // `--dualsense` shows the buttons of one, for one run.
+    if let Some(i) = args.iter().position(|a| a == "--dualsense") {
+        glyph::force();
+        args.remove(i);
     }
     if args.iter().any(|a| a == "--devices") {
         println!("{}", devices());

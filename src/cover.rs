@@ -2,7 +2,7 @@
 //! to where the picture and the sound go. It hides the blinking and the desktop behind it.
 use crate::engine::Cmd;
 use crate::overlay::*;
-use crate::{keyboard, sys};
+use crate::{glyph, keyboard, sys};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
@@ -54,12 +54,14 @@ fn run(tx: Option<Sender<Cmd>>) -> Result<()> {
     let mut cancel = Cancel::Held;
     let (mut looked, mut place): (Option<Instant>, Option<RECT>) = (None, None);
     let mut last = -1.0;
+    let mut kind = glyph::kind();
     loop {
         let want = now().clone();
         if start.elapsed() > AT_MOST || (want.is_none() && start.elapsed() > AT_LEAST) {
             return Ok(());
         }
-        let changed = want.as_ref().is_some_and(|w| *w != said);
+        let changed = want.as_ref().is_some_and(|w| *w != said) || kind != glyph::kind();
+        kind = glyph::kind();
         if let Some(w) = want {
             said = w;
         }

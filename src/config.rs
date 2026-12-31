@@ -175,7 +175,7 @@ pub enum Model {
 }
 
 /// How the controller keyboard helps with the typing.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Typing {
     /// Words are offered above the keys.
@@ -185,10 +185,12 @@ pub struct Typing {
     /// A press of the left stick listens.
     pub voice: bool,
     pub voice_model: Model,
+    /// What is typed and spoken, such as `pt-BR`. Empty: see `i18n::typed`.
+    pub language: String,
 }
 
 impl Typing {
-    pub const USUAL: Self = Self { suggest: true, learn: true, voice: false, voice_model: Model::Light };
+    pub const USUAL: Self = Self { suggest: true, learn: true, voice: false, voice_model: Model::Light, language: String::new() };
 }
 
 impl Default for Typing {

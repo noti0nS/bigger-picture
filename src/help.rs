@@ -1,5 +1,6 @@
 //! The help screen: every controller button, grouped by where it works.
-use crate::i18n::t;
+use crate::glyph::{self, Kind};
+use crate::i18n::{t, tb};
 use crate::theme::*;
 use crate::ui::App;
 use rune::{El, col, el, row, text};
@@ -87,6 +88,17 @@ const MODES: &[Mode] = &[
     },
 ];
 
+/// Options and Create are written on the DualSense, so they are the same in every language.
+fn button_name(xbox: &str) -> String {
+    match (glyph::kind(), xbox) {
+        (Kind::PlayStation, "Menu") => "Options".into(),
+        (Kind::PlayStation, "View") => "Create".into(),
+        (Kind::PlayStation, "Xbox + Menu") => "PS + Options".into(),
+        (Kind::PlayStation, "Xbox + View") => "PS + Create".into(),
+        _ => tb(xbox),
+    }
+}
+
 pub fn view(k: &Kit) -> El {
     let mut page = col().key("help").w_full().pt(24.0).gap(28.0).child(
         row()
@@ -100,7 +112,8 @@ pub fn view(k: &Kit) -> El {
                     .gap(4.0)
                     .child(text(t("Controller help")).font(headline()).color(*INK))
                     .child(text(t("What each button does depends on where you are.")).w_full().wrap().font(body()).color(*INK_2))
-                    .child(text(t("On a DualSense, PS is the Xbox button, Cross is A, Circle is B, Square is X, Triangle is Y, Options is Menu and Create is View.")).w_full().wrap().font(small()).color(*INK_2)),
+                    // With one in use, its own names are below.
+                    .children((glyph::kind() == Kind::Xbox).then(|| text(t("On a DualSense, PS is the Xbox button, Cross is A, Circle is B, Square is X, Triangle is Y, Options is Menu and Create is View.")).w_full().wrap().font(small()).color(*INK_2))),
             )
             .child(
                 Button::new(t("Back"))
@@ -119,8 +132,8 @@ pub fn view(k: &Kit) -> El {
                 col()
                     .w_full()
                     .gap(2.0)
-                    .child(text(t(m.name)).font(group_name()).color(*INK))
-                    .child(text(t(m.how)).w_full().wrap().font(small()).color(*INK_2)),
+                    .child(text(tb(m.name)).font(group_name()).color(*INK))
+                    .child(text(tb(m.how)).w_full().wrap().font(small()).color(*INK_2)),
             );
         if !m.keys.is_empty() {
             let mut panel = col().w_full().px(22.0).radius(16.0).fill(*PANEL).border(1.0, line());
@@ -135,9 +148,9 @@ pub fn view(k: &Kit) -> El {
                         .py(8.0)
                         .center_y()
                         .child(row().min_w(230.0).pr(12.0).child(
-                            row().px(8.0).py(3.0).radius(6.0).border(1.0, edge()).child(text(t(button)).font(mono()).color(*INK)),
+                            row().px(8.0).py(3.0).radius(6.0).border(1.0, edge()).child(text(button_name(button)).font(mono()).color(*INK)),
                         ))
-                        .child(text(t(what)).w(0.0).grow(1.0).wrap().font(body()).color(*INK_2)),
+                        .child(text(tb(what)).w(0.0).grow(1.0).wrap().font(body()).color(*INK_2)),
                 );
             }
             section = section.child(panel);

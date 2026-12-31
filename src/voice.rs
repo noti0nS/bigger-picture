@@ -155,7 +155,7 @@ pub struct Dictation {
 }
 
 impl Dictation {
-    pub fn start(m: Model) -> Self {
+    pub fn start(m: Model, language: &'static str) -> Self {
         let (tx, answer) = channel();
         let d = Dictation { answer, done: Default::default(), cancelled: Default::default(), writing: Default::default(), loudness: Default::default() };
         let (done, cancelled, writing, loudness) = (d.done.clone(), d.cancelled.clone(), d.writing.clone(), d.loudness.clone());
@@ -163,7 +163,7 @@ impl Dictation {
             sys::init_com();
             let r = record(&done, &cancelled, &loudness).and_then(|sound| {
                 writing.store(true, SeqCst);
-                write_down(m, &sound, &cancelled)
+                write_down(m, language, &sound, &cancelled)
             });
             let _ = tx.send(r);
         });
@@ -343,13 +343,14 @@ fn wav(sound: &[i16]) -> Vec<u8> {
     out
 }
 
-fn write_down(m: Model, sound: &[i16], cancelled: &AtomicBool) -> Result<String, String> {
+fn write_down(m: Model, language: &str, sound: &[i16], cancelled: &AtomicBool) -> Result<String, String> {
     if sound.is_empty() {
         return Ok(String::new());
     }
     let failed = |e: std::io::Error| tf("The dictation did not work: {error}", &[("error", &e.to_string())]);
     let threads = (std::thread::available_parallelism().map_or(4, |n| n.get()) / 2).clamp(2, 8);
-    let language = crate::i18n::code().split('-').next().unwrap_or("en");
+    // Told the wrong one, whisper translates instead of writing down.
+    let language = language.split('-').next().unwrap_or("en");
     // Given straight to the program, so what was said is never in a file. `-of` with no kind of file
     // makes none: without it, reading from here leaves the words out of what it prints.
     let mut child = Command::new(program())
@@ -462,7 +463,7 @@ mod tests {
         let sound: Vec<i16> = file[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         for m in [Model::Light, Model::Precise] {
             let start = Instant::now();
-            println!("{m:?}: {:?} in {:?}", write_down(m, &sound, &AtomicBool::new(false)), start.elapsed());
+            println!("{m:?}: {:?} in {:?}", write_down(m, "pt-BR", &sound, &AtomicBool::new(false)), start.elapsed());
         }
     }
 

@@ -1,7 +1,7 @@
 //! Your own shortcuts: the Xbox button held with another one opens a program or does something.
 //! The controller is read directly, so changing them never touches Steam.
 use crate::engine::Cmd;
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tb, tf};
 use crate::{dualsense, keyboard, menu, note, sys};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -39,8 +39,8 @@ pub const BUTTONS: [(Button, &str); 7] = [
 ];
 
 impl Button {
-    pub fn label(self) -> &'static str {
-        t(BUTTONS.iter().find(|b| b.0 == self).map_or("", |b| b.1))
+    pub fn label(self) -> String {
+        tb(BUTTONS.iter().find(|b| b.0 == self).map_or("", |b| b.1))
     }
     fn held(self, pad: &keyboard::Pad) -> bool {
         let flag = match self {

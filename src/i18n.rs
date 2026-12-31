@@ -92,8 +92,34 @@ fn index(chosen: &str) -> usize {
     LANGUAGES.iter().position(|l| l.code.eq_ignore_ascii_case(chosen)).unwrap_or_else(of_windows)
 }
 
+/// The language of the region set in Windows: dates, money and, most often, what is spoken there.
+/// It can differ from the menus, as with English menus in Brazil.
+fn of_region() -> Option<usize> {
+    static FOUND: LazyLock<Option<usize>> = LazyLock::new(|| {
+        let mut name = [0u16; 85];
+        let len = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut name) };
+        matching(&String::from_utf16_lossy(&name[..(len.max(1) - 1) as usize]))
+    });
+    *FOUND
+}
+
+/// The language a person types and speaks. Chosen for that, or for the program, or else as the
+/// region in Windows.
+pub fn typed(chosen: &str) -> &'static str {
+    let own = LANGUAGES.iter().position(|l| l.code.eq_ignore_ascii_case(chosen));
+    LANGUAGES[spoken(own, PICKED.load(Relaxed).then(|| NOW.load(Relaxed)), of_region()).unwrap_or_else(|| NOW.load(Relaxed))].code
+}
+
+fn spoken(own: Option<usize>, program: Option<usize>, region: Option<usize>) -> Option<usize> {
+    own.or(program).or(region)
+}
+
+/// The program's language was chosen by hand, not taken from Windows.
+static PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Speaks this language from now on.
 pub fn choose(chosen: &str) {
+    PICKED.store(LANGUAGES.iter().any(|l| l.code.eq_ignore_ascii_case(chosen)), Relaxed);
     let forced = FORCED.load(Relaxed);
     NOW.store(if forced < LANGUAGES.len() { forced } else { index(chosen) }, Relaxed);
 }
@@ -147,6 +173,16 @@ fn fill(sentence: &str, with: &[(&str, &str)]) -> String {
     out
 }
 
+/// `t`, for a sentence that names buttons: they get the names of the controller in use.
+pub fn tb(english: &str) -> String {
+    crate::glyph::says(t(english)).into_owned()
+}
+
+/// `tf` in the same way. What is filled in stays as it is.
+pub fn tbf(english: &str, with: &[(&str, &str)]) -> String {
+    fill(&tb(english), with)
+}
+
 /// Marks a sentence kept in a constant, to be said later with `t`, so the tests know of it.
 #[macro_export]
 macro_rules! tn {
@@ -158,6 +194,16 @@ macro_rules! tn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_menus_in_brazil_still_mean_portuguese_speech() {
+        let at = |code: &str| matching(code);
+        assert_eq!(spoken(None, None, at("pt-BR")), at("pt-BR"));
+        // What was chosen by hand comes first, and the choice for typing before the program's.
+        assert_eq!(spoken(None, at("de"), at("pt-BR")), at("de"));
+        assert_eq!(spoken(at("en"), at("de"), at("pt-BR")), at("en"));
+        assert_eq!(typed("pt-BR"), "pt-BR");
+    }
     use std::collections::{BTreeMap, BTreeSet};
 
     /// Every sentence given to `t`, `tf` or `tn!` anywhere in the program.
@@ -169,7 +215,7 @@ mod tests {
                 continue;
             }
             let code = std::fs::read_to_string(file.path()).unwrap();
-            for call in ["t(", "tf(", "tn!("] {
+            for call in ["t(", "tf(", "tb(", "tbf(", "tn!("] {
                 for (at, _) in code.match_indices(call) {
                     // `text(` and `format(` end in the same letters.
                     if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {

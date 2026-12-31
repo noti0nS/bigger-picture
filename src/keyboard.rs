@@ -8,7 +8,7 @@ use crate::field::Watch;
 use crate::i18n::t;
 use crate::overlay::{bitmap, pump, rect, rgba};
 use crate::voice::{self, Dictation};
-use crate::{dualsense, note, suggest, sys};
+use crate::{dualsense, glyph, note, suggest, sys};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -51,7 +51,7 @@ pub fn set_typing(t: Typing) {
 }
 
 fn typing() -> Typing {
-    *TYPING.lock().unwrap_or_else(|e| e.into_inner())
+    TYPING.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn look() -> KeyboardLook {
@@ -180,7 +180,9 @@ pub fn read_pad() -> Option<Pad> {
             sticks: [(f(g.sThumbLX), f(g.sThumbLY)), (f(g.sThumbRX), f(g.sThumbRY))],
         });
     }
-    pads.extend(dualsense::pads());
+    let others = dualsense::pads();
+    glyph::saw(&pads, &others);
+    pads.extend(others);
     combine(&pads)
 }
 
@@ -592,6 +594,7 @@ unsafe fn run(pad: Pad) -> Result<()> {
         let mut frame = Instant::now();
         let mut first = true;
         let mut missing: Option<Instant> = None;
+        let mut kind = glyph::kind();
         'open: while !CLOSE.load(SeqCst) {
             if !first {
                 MsgWaitForMultipleObjects(None, false, 8, QS_ALLINPUT);
@@ -606,8 +609,10 @@ unsafe fn run(pad: Pad) -> Result<()> {
             };
             missing = None;
             let set = typing();
+            let language = crate::i18n::typed(&set.language);
             let before = keys.state;
-            let mut redraw = first || view.opacity != look().opacity;
+            let mut redraw = first || view.opacity != look().opacity || kind != glyph::kind();
+            kind = glyph::kind();
             if let Some(plain) = field.moved() {
                 text.leave(plain && set.learn);
             }
@@ -649,7 +654,7 @@ unsafe fn run(pad: Pad) -> Result<()> {
                     }
                     Act::Listen if voice::status(set.voice_model) == voice::Status::Ready => {
                         shown.heard = [0.0; BARS];
-                        dictation = Some(Dictation::start(set.voice_model));
+                        dictation = Some(Dictation::start(set.voice_model, language));
                     }
                     Act::Listen => note::tell(note::Note::new(note::Icon::None, t("Dictation is not ready yet"), t("Bigger Picture shows how it is going, in Settings, Keyboard"))),
                     Act::Said => {
@@ -685,7 +690,7 @@ unsafe fn run(pad: Pad) -> Result<()> {
                 shown.heard[BARS - 1] = if d.is_writing() { 0.0 } else { d.loudness() };
                 redraw = true;
             }
-            let offers = if set.suggest && !field.secret() && dictation.is_none() { text.offers(crate::i18n::code()) } else { Vec::new() };
+            let offers = if set.suggest && !field.secret() && dictation.is_none() { text.offers(language) } else { Vec::new() };
             if offers != shown.offers {
                 keys.state.offers = offers.len();
                 keys.state.pick = keys.state.pick.filter(|i| *i < offers.len());
@@ -981,10 +986,15 @@ impl View {
     /// The name of a button, in its round mark.
     unsafe fn pill(&self, name: &str, x: f32, middle: f32, on: bool, dim: f32) -> Result<f32> {
         unsafe {
+            let name = glyph::name(name);
             let wide = if name.chars().count() > 1 { 36.0 } else { 28.0 };
             let r = rect(x, middle - 14.0, wide, 28.0);
+            let ink = if on { rgba(DARK, 1.0) } else { rgba(INK, dim) };
             self.fill(r, 14.0, if on { rgba(DARK, 0.16) } else { rgba(0xffffff, 0.12 * dim) })?;
-            self.text(name, &self.small, r, if on { rgba(DARK, 1.0) } else { rgba(INK, dim) })?;
+            match glyph::lines(name, x + wide / 2.0, middle, 6.0) {
+                Some(lines) => crate::overlay::joined(&self.target, &lines, 1.8, ink)?,
+                None => self.text(name, &self.small, r, ink)?,
+            }
             Ok(wide)
         }
     }
@@ -992,6 +1002,7 @@ impl View {
     /// A key in the bottom row: the button that presses it, and what it does.
     unsafe fn button(&self, name: &str, what: &str, r: D2D_RECT_F, on: bool, dim: f32) -> Result<()> {
         unsafe {
+            let name = glyph::name(name);
             self.fill(r, 14.0, if on { rgba(AMBER, dim) } else { rgba(0xffffff, 0.06 * dim) })?;
             let wide = if name.chars().count() > 1 { 36.0 } else { 28.0 };
             let room = r.right - r.left - 24.0 - wide - 9.0;
@@ -1185,7 +1196,7 @@ impl View {
                             self.outline(rect(r.left + 0.5, r.top + 0.5, key_w - 1.0, KEY_H - 1.0), 13.5, rgba(AMBER, 0.8))?;
                         } else if here {
                             let tag = rect(r.right - 32.0, r.top + 5.0, 26.0, 16.0);
-                            self.line(["LT", "RT"][side], tag, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, rgba(DARK, 0.75))?;
+                            self.line(glyph::name(["LT", "RT"][side]), tag, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, rgba(DARK, 0.75))?;
                         }
                     }
                 }

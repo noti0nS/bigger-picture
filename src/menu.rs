@@ -7,7 +7,7 @@ use crate::i18n::{t, tf};
 use crate::overlay::*;
 use crate::battery::Charge;
 use crate::mixer::{self, Mixer, Program};
-use crate::{keyboard, sys};
+use crate::{glyph, keyboard, sys};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
@@ -265,6 +265,7 @@ fn run(tx: &Sender<Cmd>) -> Result<Option<Cmd>> {
     let Some(mut says) = now().clone() else { return Ok(None) };
     let mut at = (0, says.here);
     let mut open_mixer: Option<Open> = None;
+    let mut kind = glyph::kind();
     c.draw(1.0, |c| draw(c, &says, at))?;
     c.show();
     let (mut was, mut open, mut front) = (keyboard::Pad::default(), Rest::default(), false);
@@ -283,6 +284,8 @@ fn run(tx: &Sender<Cmd>) -> Result<Option<Cmd>> {
             changed |= m.with(|m, _| m.read(says.owner.as_ref()));
         }
         let pad = keyboard::read_pad();
+        changed |= kind != glyph::kind();
+        kind = glyph::kind();
         let free = open.step(pad.as_ref(), Instant::now());
         match pad {
             // A controller that switched itself off would leave the menu there for ever.

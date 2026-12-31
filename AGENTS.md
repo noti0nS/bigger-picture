@@ -105,6 +105,7 @@ The controller keyboard is under `typing`. Left out, words are offered and learn
 ```
 
 - `suggest` offers words above the keys, and `learn` counts the words typed on it, in `words.json` beside the program.
+- `language` is what the person types and speaks, by the same codes as the program's `language`. Left out: the program's language if it was chosen, or else the region set in Windows. Ask when their Windows is in another language than they speak.
 - `voice` turns dictation on. Ask first: at the next start it downloads whisper.cpp (8 MB) and a voice model, `Light` (60 MB, **Fast** in the program) or `Precise` (190 MB). It runs on the PC, without the internet.
 
 Each game's own picture and sound (`games`) is easier to choose in the program, under **Games**.
@@ -196,6 +197,7 @@ It updates itself from GitHub releases (README.md, "Update or remove"). `"TV Mod
 - What the program says goes through `t`, `tf` or `tn!` (`src/i18n.rs`), with the English sentence written there as the key. A new or changed sentence needs its line in every `lang/*.json`; `cargo test` says which are missing. `--lang pt-BR` shows one language with `--scene` or `--overlay`.
 - Run `cargo test` before finishing. Check the look in both themes with `--scene <name> --theme light --snap out.png` (and `--theme dark`), which opens no window and does not disturb a running copy.
 - Rune's revision is pinned, and its patches in `Cargo.toml` must use the same one.
+- The buttons shown are those of the controller used last, Xbox or DualSense (`src/glyph.rs`). In the code they always have the Xbox names. A sentence that names one goes through `tb` or `tbf` in place of `t` or `tf`. `--dualsense` with `--scene` or `--overlay` shows them as on a DualSense.
 - What shows on the TV is drawn by `src/overlay.rs`, not by Rune. Check it with `--overlay <name> out.bmp`.
 - Some tests run only when asked: `TV_MODE_TEST_PAD=<file> cargo test -- --ignored types_into` types into a window of its own, and `the_microphone_opens` opens the microphone for a moment. `the_downloads_arrive` downloads the voice models.
 - To try a session without touching Steam, screens or sound: a copy in a scratch folder, with `make_main` off and `sound` on `Leave`, and the `TV_MODE_TEST_...` variables in README.md, "Code".

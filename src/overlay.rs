@@ -303,6 +303,10 @@ impl Canvas {
         if bg == SKIRTING {
             self.outline(r, radius, 2.0, EDGE)?;
         }
+        let name = crate::glyph::name(name);
+        if let Some(lines) = crate::glyph::lines(name, (r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, size * 0.44) {
+            return unsafe { joined(&self.target, &lines, size * 0.125, rgba(ink, 1.0)) };
+        }
         self.text(name, r, size, 600, At::Middle, ink)
     }
 
@@ -310,6 +314,28 @@ impl Canvas {
     pub fn save(&self, path: &str) -> std::io::Result<()> {
         unsafe { save(self.bits, self.size, path) }
     }
+}
+
+/// Lines with round ends and corners.
+pub unsafe fn joined(target: &ID2D1DCRenderTarget, lines: &[Vec<(f32, f32)>], width: f32, c: D2D1_COLOR_F) -> Result<()> {
+    let at = |p: (f32, f32)| windows_numerics::Vector2 { X: p.0, Y: p.1 };
+    unsafe {
+        let b = target.CreateSolidColorBrush(&c, None)?;
+        let factory = target.GetFactory()?;
+        let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() };
+        let round = factory.CreateStrokeStyle(&round, None)?;
+        // One figure for each line, so where two cross is not painted twice.
+        let g = factory.CreatePathGeometry()?;
+        let s = g.Open()?;
+        for points in lines.iter().filter(|l| l.len() > 1) {
+            s.BeginFigure(at(points[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+            points[1..].iter().for_each(|p| s.AddLine(at(*p)));
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        s.Close()?;
+        target.DrawGeometry(&g, &b, width, &round);
+    }
+    Ok(())
 }
 
 /// Writes the pixels of a `bitmap` of that size to a picture file.

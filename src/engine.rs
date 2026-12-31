@@ -7,7 +7,7 @@ use crate::shortcuts::{self, Action, Button, Task};
 use crate::steam;
 use crate::sys::{self, Screen};
 use crate::update::{self, Release, Update};
-use crate::{battery, cover, keyboard, menu, mixer, overlay, voice};
+use crate::{glyph, battery, cover, keyboard, menu, mixer, overlay, voice};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -93,6 +93,8 @@ pub struct Snapshot {
     pub update: Update,
     /// What dictation needs, for the voice model chosen.
     pub voice: voice::Status,
+    /// Whose buttons the window shows.
+    pub pad: glyph::Kind,
     pub problem: Option<String>,
 }
 
@@ -503,6 +505,7 @@ fn claim_chords(mut ours: [bool; CHORDS.len()], cfg: &Config) -> [bool; CHORDS.l
 
 impl<F: Fn(Out)> Engine<F> {
     fn publish(&mut self) {
+        self.snap.pad = glyph::kind();
         if self.sent.as_ref() != Some(&self.snap) {
             self.sent = Some(self.snap.clone());
             (self.out)(Out::Snapshot(self.snap.clone()));
@@ -571,7 +574,7 @@ impl<F: Fn(Out)> Engine<F> {
         let wanted = !c.shortcuts.is_empty() || c.sofa.hold_start || c.sofa.ending != Ending::Off;
         shortcuts::WANTED.store(wanted, SeqCst);
         keyboard::set_look(c.keyboard);
-        keyboard::set_typing(c.typing);
+        keyboard::set_typing(c.typing.clone());
     }
 
     /// Dictation is on, and something it needs is not here yet: download it.

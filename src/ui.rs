@@ -1,6 +1,7 @@
 use crate::config::{Config, Ending, KeyboardLook, Model, Sofa, Theme, Typing};
 use crate::engine::{Cmd, Snapshot, short};
-use crate::i18n::{LANGUAGES, SYSTEM, t, tf};
+use crate::glyph;
+use crate::i18n::{LANGUAGES, SYSTEM, t, tb, tbf, tf};
 use crate::room;
 use crate::steam::{self, Layout, Part};
 use crate::sys::Screen;
@@ -217,7 +218,7 @@ fn settings(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Section::Sound => sound(s, k, layer),
         Section::Playing => playing(s),
         Section::Controller => controller(s, k),
-        Section::Keyboard => keyboard(s, k),
+        Section::Keyboard => keyboard(s, k, layer),
         Section::App => app(s, k, layer),
     };
     let page = col()
@@ -307,14 +308,14 @@ fn controller(s: &App, k: &Kit) -> Vec<El> {
     let c = &s.cfg.sofa;
     let own_b = s.cfg.shortcuts.iter().find(|s| s.button == crate::shortcuts::Button::B);
     let note = match (own_b, c.ending) {
-        (Some(b), _) => tf("Xbox + B is your own shortcut, {name}. Remove it to have the menu there.", &[("name", b.shown())]),
+        (Some(b), _) => tbf("Xbox + B is your own shortcut, {name}. Remove it to have the menu there.", &[("name", b.shown())]),
         (_, Ending::Ask) => t("A menu on the TV: where to go, the sound and how to end. A tap is enough.").into(),
         (_, Ending::Desk) => t("Closes Big Picture, and puts the screens and the sound back.").into(),
         (_, Ending::Sleep) => t("Puts everything back, then the PC sleeps.").into(),
         (_, Ending::Off) => t("Does nothing.").into(),
     };
     let ways = SegmentedControl::new(&[t("The menu"), t("Desk"), t("Sleep"), t("Off")], Ending::ALL.iter().position(|e| *e == c.ending))
-        .label("Xbox + B")
+        .label(glyph::says("Xbox + B"))
         .fit()
         .on_pick(|a: &mut App, i, _| a.change(|c| c.sofa.ending = Ending::ALL[i]))
         .build(k)
@@ -327,7 +328,7 @@ fn controller(s: &App, k: &Kit) -> Vec<El> {
             col()
                 .w_full()
                 .gap(2.0)
-                .child(text("Xbox + B").font(label()).color(*INK))
+                .child(text(glyph::says("Xbox + B").into_owned()).font(label()).color(*INK))
                 .child(text(note).key("ending-note").w_full().wrap().font(small()).color(if own_b.is_some() { *WARN } else { *INK_3 })),
         )
         .child(row().child(ways));
@@ -335,15 +336,15 @@ fn controller(s: &App, k: &Kit) -> Vec<El> {
     let note = if taken { t("Another program is using one of these shortcuts: Ctrl Alt F5, F6, F7 or F8.").into() } else { shortcut_note(s) };
     let open = Button::new(t("Set up")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(crate::shortcut_page::show).build(k).key("shortcuts-open");
     let xbox = vec![
-        by_itself(t("Hold Xbox to start"), t("With Big Picture closed, hold it for a second."), c.hold_start, |c| &mut c.hold_start),
+        by_itself(&tb("Hold Xbox to start"), t("With Big Picture closed, hold it for a second."), c.hold_start, |c| &mut c.hold_start),
         ending,
         noted(t("Your shortcuts"), &note, taken, open),
     ];
-    vec![group(t("Xbox button"), None, xbox), group("Steam", None, vec![layout_setting(s, k)])]
+    vec![group(&tb("Xbox button"), None, xbox), group("Steam", None, vec![layout_setting(s, k)])]
 }
 
-fn keyboard(s: &App, k: &Kit) -> Vec<El> {
-    let c = s.cfg.typing;
+fn keyboard(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let c = &s.cfg.typing;
     let line = |name: &str, on: bool, f: fn(&mut Typing) -> &mut bool| {
         toggle(on, name, move |a| a.change(|c| {
             let v = f(&mut c.typing);
@@ -386,7 +387,8 @@ fn keyboard(s: &App, k: &Kit) -> Vec<El> {
             .key("voice-model");
         voice.push(setting(t("Voice model"), t("Fast is a 60 MB download. Precise is 190 MB, understands more and takes longer."), model));
     }
-    vec![group(t("Suggestions"), None, words), group(t("Voice"), None, voice), group(t("Appearance"), None, keyboard_look(s, k))]
+    let spoken = setting(t("Language I type and speak"), t("For the suggestions and for dictation."), typed_language(s, k, layer));
+    vec![group(t("Language"), None, vec![spoken]), group(t("Suggestions"), None, words), group(t("Voice"), None, voice), group(t("Appearance"), None, keyboard_look(s, k))]
 }
 
 fn app(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
@@ -440,7 +442,7 @@ fn layout_setting(s: &App, k: &Kit) -> El {
         (_, Layout::NoSteam) => (t("Steam was not found on this PC.").to_string(), true, el()),
         (_, Layout::NoAccount) => (t("Sign in to Steam once, then install it here.").to_string(), true, el()),
         (_, Layout::Found(_, own)) if !own.is_empty() && missing.is_empty() => (
-            tf("{name} has a layout of its own in Steam, used in place of Bigger Picture's, so Xbox + A does something else.", &[("name", &listed(&own.iter().map(String::as_str).collect::<Vec<_>>()))]),
+            tbf("{name} has a layout of its own in Steam, used in place of Bigger Picture's, so Xbox + A does something else.", &[("name", &listed(&own.iter().map(String::as_str).collect::<Vec<_>>()))]),
             true,
             install(t("Install")),
         ),
@@ -452,7 +454,7 @@ fn layout_setting(s: &App, k: &Kit) -> El {
         ),
         _ if old.is_empty() => (t("Steam Input is off for the desktop, so controllers do nothing there. Install turns it on.").to_string(), true, install(t("Install"))),
         _ => (
-            tf("From an older Bigger Picture for {kinds} controllers: Xbox + B and your own shortcuts do not work in Big Picture.", &[("kinds", &listed(&old))]),
+            tbf("From an older Bigger Picture for {kinds} controllers: Xbox + B and your own shortcuts do not work in Big Picture.", &[("kinds", &listed(&old))]),
             true,
             install(t("Update")),
         ),
@@ -564,7 +566,7 @@ fn install_layout(a: &mut App) {
 
 fn shortcut_note(s: &App) -> String {
     let names: Vec<&str> = s.cfg.shortcuts.iter().map(|s| s.shown()).collect();
-    if names.is_empty() { t("Open a program or do something with Xbox and another button.").into() } else { names.join(", ") }
+    if names.is_empty() { tb("Open a program or do something with Xbox and another button.") } else { names.join(", ") }
 }
 
 pub fn setting(name: &str, note: &str, control: El) -> El {
@@ -686,6 +688,30 @@ fn language(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             a.open_menu = None;
             let code = LANGUAGES.iter().find(|l| l.name == v).map_or(SYSTEM, |l| l.code);
             a.change(|c| c.language = code.into());
+        })
+        .build(k, layer)
+}
+
+/// Apart from the program's own language: menus in English do not mean speaking it.
+fn typed_language(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let key = "typed-language";
+    let name = |code: &str| LANGUAGES.iter().find(|l| l.code.eq_ignore_ascii_case(code)).map(|l| l.name);
+    let by_itself = tf("Automatic: {language}", &[("language", name(crate::i18n::typed("")).unwrap_or_default())]);
+    let names: Vec<&str> = std::iter::once(by_itself.as_str()).chain(LANGUAGES.iter().map(|l| l.name)).collect();
+    let current = name(&s.cfg.typing.language).unwrap_or(by_itself.as_str());
+    Select::new(key, &names)
+        .label(t("Language I type and speak"))
+        .appearance(SelectAppearance::Field)
+        .width(270.0)
+        .menu_width(270.0)
+        .current(Some(current))
+        .open(s.open_menu == Some(key))
+        .on_toggle(move |a: &mut App| a.open_menu = if a.open_menu == Some(key) { None } else { Some(key) })
+        .on_close(|a: &mut App| a.open_menu = None)
+        .on_choose(|a: &mut App, v: &str, _| {
+            a.open_menu = None;
+            let code = LANGUAGES.iter().find(|l| l.name == v).map_or("", |l| l.code);
+            a.change(|c| c.typing.language = code.into());
         })
         .build(k, layer)
 }
