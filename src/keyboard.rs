@@ -6,7 +6,7 @@
 use crate::config::KeyboardLook;
 use crate::i18n::t;
 use crate::overlay::{bitmap, pump, rect, rgba};
-use crate::{note, sys};
+use crate::{dualsense, note, sys};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -167,6 +167,7 @@ pub fn read_pad() -> Option<Pad> {
             sticks: [(f(g.sThumbLX), f(g.sThumbLY)), (f(g.sThumbRX), f(g.sThumbRY))],
         });
     }
+    pads.extend(dualsense::pads());
     combine(&pads)
 }
 
@@ -545,7 +546,7 @@ pub fn let_go() {
     }
 }
 
-/// The places that had a controller when last looked at.
+/// The places that had an XInput controller when last looked at.
 pub fn connected() -> Vec<u32> {
     let found = FOUND.lock().unwrap_or_else(|e| e.into_inner()).0;
     (0..4u32).filter(|i| found & 1 << i != 0).collect()

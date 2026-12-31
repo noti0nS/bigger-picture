@@ -283,7 +283,7 @@ fn layout_setting(s: &App, k: &Kit) -> El {
             true,
             install(t("Install")),
         ),
-        (_, l) if l.ready() => (t("Installed for Xbox 360, Xbox One and Series controllers.").to_string(), false, ready_mark()),
+        (_, l) if l.ready() => (t("Installed for Xbox 360, Xbox One, Xbox Series and DualSense controllers.").to_string(), false, ready_mark()),
         _ if !missing.is_empty() => (
             tf("Missing for {kinds} controllers, so they cannot run the desktop.", &[("kinds", &listed(&missing))]),
             true,
@@ -539,7 +539,7 @@ fn example(a: &mut App) {
         screens: vec![s("AUS258A", "VG259Q5A", 0, 0, 1920, 1080), s("XXX8000", "Smart TV Pro", 1920, -360, 2560, 1440)],
         outputs: vec![tv.into(), headset.into(), "VG259Q5A (AMD High Definition Audio Device)".into()],
         output: Some(headset.into()),
-        layout: Layout::Found([Part::Ready, Part::Ready], Vec::new()),
+        layout: Layout::Found([Part::Ready; 3], Vec::new()),
         update: Update::Current,
         ..Default::default()
     };
@@ -666,17 +666,17 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("layout-missing", |a| {
         example(a);
-        a.snap.layout = Layout::Found([Part::Ready, Part::Missing], Vec::new());
+        a.snap.layout = Layout::Found([Part::Ready, Part::Missing, Part::Ready], Vec::new());
     }),
     ("layout-own", |a| {
         example(a);
         a.settings = true;
-        a.snap.layout = Layout::Found([Part::Ready, Part::Ready], vec!["Xbox Series X Controller".into()]);
+        a.snap.layout = Layout::Found([Part::Ready; 3], vec!["Xbox Series X Controller".into()]);
     }),
     ("layout-confirm", |a| {
         example(a);
         a.settings = true;
-        a.snap.layout = Layout::Found([Part::Ready, Part::Missing], Vec::new());
+        a.snap.layout = Layout::Found([Part::Ready, Part::Missing, Part::Ready], Vec::new());
         a.layout_step = LayoutStep::Confirm;
     }),
     ("update-new", |a| {

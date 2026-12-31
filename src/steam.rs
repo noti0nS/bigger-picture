@@ -1,6 +1,7 @@
 //! Whether Bigger Picture's controller layout is in Steam, and putting it there with `Apply-SteamLayout.ps1`.
 //! Steam keeps one layout per kind of controller: Xbox 360 for most others in XInput mode, Xbox One
-//! for the Xbox One and Series controllers and the ones made under Xbox's licence.
+//! for the Xbox One and Series controllers and the ones made under Xbox's licence, and PS5 for the DualSense.
+use crate::dualsense;
 use crate::i18n::{t, tf};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,8 @@ use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::*;
 use windows::core::{PCWSTR, w};
 
-pub const KINDS: [(&str, &str); 2] = [("controller_xbox360", "Xbox 360"), ("controller_xboxone", crate::tn!("Xbox One and Series"))];
+pub const KINDS: [(&str, &str); 3] = [("controller_xbox360", "Xbox 360"), ("controller_xboxone", crate::tn!("Xbox One and Series")), (PS5, "DualSense")];
+const PS5: &str = "controller_ps5";
 /// Steam's numbers for the desktop layout and for the one used while the Xbox button is held.
 const DESKTOP: &str = "413080";
 const CHORDS: &str = "443510";
@@ -28,12 +30,23 @@ pub enum Layout {
     NoSteam,
     NoAccount,
     /// One for each of `KINDS`, in order, and the controllers that have a layout of their own.
-    Found([Part; 2], Vec<String>),
+    Found([Part; KINDS.len()], Vec<String>),
 }
 
 impl Layout {
     pub fn ready(&self) -> bool {
         matches!(self, Layout::Found(p, own) if p.iter().all(|p| *p == Part::Ready) && own.is_empty())
+    }
+
+    /// A controller cannot run the desktop. The DualSense counts only while there is one, so nobody
+    /// else is asked to install its layout.
+    pub fn in_the_way(&self) -> bool {
+        self.stops(dualsense::connected())
+    }
+
+    fn stops(&self, dualsense: bool) -> bool {
+        let Layout::Found(parts, own) = self else { return false };
+        !own.is_empty() || KINDS.iter().zip(parts).any(|((kind, _), p)| *p != Part::Ready && (*kind != PS5 || dualsense))
     }
 }
 
@@ -206,6 +219,15 @@ mod tests {
         std::fs::write(dir.join(CHORDS).join("controller_xbox360.vdf"), "key_press F6, Big Picture or desktop key_press F24, Your shortcut").unwrap();
         assert_eq!(part(&dir, "controller_xbox360"), Part::Old);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_dualsense_layout_is_asked_for_only_with_one() {
+        let found = |p| Layout::Found(p, Vec::new());
+        let xbox_only = found([Part::Ready, Part::Ready, Part::Missing]);
+        assert!(!xbox_only.ready() && !xbox_only.stops(false) && xbox_only.stops(true));
+        assert!(found([Part::Missing, Part::Ready, Part::Ready]).stops(false));
+        assert!(!found([Part::Ready; 3]).stops(true));
     }
 
     #[test]

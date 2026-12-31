@@ -2,7 +2,7 @@
 //! The controller is read directly, so changing them never touches Steam.
 use crate::engine::Cmd;
 use crate::i18n::{t, tf};
-use crate::{keyboard, menu, note, sys};
+use crate::{dualsense, keyboard, menu, note, sys};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Sender;
@@ -167,6 +167,8 @@ impl Hold {
 }
 
 pub fn watch(tx: Sender<Cmd>) {
+    // Found by the time a button asks for the keyboard, also when nothing below reads it.
+    dualsense::start();
     std::thread::spawn(move || {
         let mut was: Option<keyboard::Pad> = None;
         let mut hold = Hold::default();

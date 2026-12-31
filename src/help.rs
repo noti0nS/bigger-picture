@@ -97,7 +97,8 @@ pub fn view(k: &Kit) -> El {
                     .grow(1.0)
                     .gap(4.0)
                     .child(text(t("Controller help")).font(headline()).color(*INK))
-                    .child(text(t("What each button does depends on where you are.")).w_full().wrap().font(body()).color(*INK_2)),
+                    .child(text(t("What each button does depends on where you are.")).w_full().wrap().font(body()).color(*INK_2))
+                    .child(text(t("On a DualSense, PS is the Xbox button, Cross is A, Circle is B, Square is X, Triangle is Y, Options is Menu and Create is View.")).w_full().wrap().font(small()).color(*INK_2)),
             )
             .child(
                 Button::new(t("Back"))

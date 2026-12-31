@@ -4,7 +4,7 @@ Puts Steam Big Picture on the TV when it opens, sends the sound where you want i
 
 ## Install
 
-You need Windows 10 or 11 (64-bit), Steam, a TV connected as a screen, and an Xbox-style controller.
+You need Windows 10 or 11 (64-bit), Steam, a TV connected as a screen, and an Xbox-style controller or a PlayStation 5 DualSense.
 
 1. Download [TV-Mode-windows-x64.zip](https://github.com/noti0nS/tv-mode/releases/latest/download/TV-Mode-windows-x64.zip).
 2. Right-click it, choose **Extract All**, and open the new folder.
@@ -21,6 +21,14 @@ Bigger Picture used to be called TV Mode. The program, its folder and the downlo
 
 ## Controller
 
+The names below are the Xbox ones. On a **DualSense**, by cable or Bluetooth:
+
+| Xbox | A | B | X | Y | Xbox | Menu | View | LB, RB | LT, RT |
+|---|---|---|---|---|---|---|---|---|---|
+| DualSense | Cross | Circle | Square | Triangle | PS | Options | Create | L1, R1 | L2, R2 |
+
+On the desktop its touchpad is a mouse too: slide to point, press to click.
+
 Anywhere, holding the Xbox button:
 
 | Press | Does |
@@ -34,7 +42,7 @@ A tap opens the menu, and it stays: there is nothing to hold. Move with the D-pa
 
 Y in the menu opens the **mixer**: the volume of the game by itself, or of any other program with sound, as in the Windows volume mixer. It starts on the game. Up and down choose, LB and RB (or left and right) turn it down and up, A mutes, and B goes back. Windows remembers the volume of each program.
 
-The menu shows the controller's battery as a percentage when Windows knows it: controllers on Bluetooth, and Xbox One and Series ones on Microsoft's wireless adapter. How fine the steps are is up to the controller. Others, such as most with a USB receiver of their own, only tell one of four levels, or nothing at all.
+The menu shows the controller's battery as a percentage when Windows knows it: controllers on Bluetooth, and Xbox One and Series ones on Microsoft's wireless adapter. How fine the steps are is up to the controller. A DualSense gives it in steps of ten while Steam is running. Others, such as most with a USB receiver of their own, only tell one of four levels, or nothing at all.
 
 On the desktop:
 
@@ -62,7 +70,7 @@ In the app, **Settings**, **Your shortcuts**, **Set up**. Seven combinations are
 - press keys, such as Ctrl+Shift+S
 - open a file, a folder, a site or a Steam game (`steam://rungameid/620`)
 
-They work everywhere, and changing them does not touch Steam. If you never changed Steam's own Xbox-button layout, Steam also uses some of these on Xbox One and Series controllers: LT is the magnifier, and the D-pad controls recording. A shortcut on Xbox + B takes the place of the menu.
+They work everywhere, and changing them does not touch Steam. If you never changed Steam's own Xbox-button layout, Steam also uses some of these on Xbox One, Xbox Series and DualSense controllers: LT is the magnifier, and the D-pad controls recording. A shortcut on Xbox + B takes the place of the menu.
 
 ## On the sofa
 
@@ -83,7 +91,7 @@ Bigger Picture does these by itself. Each one can be turned off in **Settings**,
 ## If something is wrong
 
 - **Xbox + A opens the Windows Game Bar too**: turn off the controller button for it in Windows Settings, Gaming, Game Bar.
-- **Buttons do nothing, or only on one controller**: check that Steam is running, then look at **Steam controller layout** in the app's **Settings** and press **Install** or **Update** if it shows one. Steam keeps a separate layout for Xbox One and Series controllers, including the ones licensed by Xbox, and one for Xbox 360 and other XInput controllers.
+- **Buttons do nothing, or only on one controller**: check that Steam is running, then look at **Steam controller layout** in the app's **Settings** and press **Install** or **Update** if it shows one. Steam keeps a separate layout for Xbox One and Series controllers, including the ones licensed by Xbox, one for Xbox 360 and other XInput controllers, and one for the DualSense. After updating from a version without DualSense support, press **Install** there once.
 - **Xbox + A opens Steam's quick access menu, or the layout says a controller "has a layout of its own"**: a desktop or Xbox button layout was made in Steam for that one controller, and Steam uses it in place of Bigger Picture's. Press **Install** beside **Steam controller layout**: it takes those out (they are backed up) so Bigger Picture's applies.
 - **Xbox + B does nothing in Big Picture, or opens Steam's menu**: your Steam layout is from before 0.5.1. Press **Update** beside **Steam controller layout**. The same goes for your own shortcuts.
 - **The menu shows behind the game**: nothing can be drawn over a game in exclusive full screen. Use borderless or windowed full screen in the game.
@@ -122,12 +130,13 @@ Needs Rust 1.95 or newer with the Visual Studio C++ build tools.
 - `src/engine.rs`: the background thread that watches and switches
 - `src/sys.rs`: screens, sound, the Big Picture window, start with Windows
 - `src/keyboard.rs`: the floating controller keyboard
+- `src/dualsense.rs`: reading the PlayStation 5 controller, which XInput does not know
 - `src/room.rs`: the first screen, with the TV, the headset and their cables
 - `src/i18n.rs`, `lang/`: the languages. The English sentence is the key; `--lang de` looks at one
 - `src/ui.rs`, `src/help.rs`, `src/theme.rs`: the window, its settings and help
 - `src/shortcuts.rs`, `src/shortcut_page.rs`: your own shortcuts, and the screens to choose them
 - `src/games.rs`, `src/games_page.rs`: the installed games, the one running and its window, and the screen for each one's setup
-- `src/battery.rs`: how full the controller is, from Bluetooth, Windows or XInput
+- `src/battery.rs`: how full the controller is, from Bluetooth, Windows, XInput or the DualSense itself
 - `src/mixer.rs`: the volume of each program
 - `src/overlay.rs`: drawing over everything on the TV, used by `src/menu.rs` (Xbox + B), `src/cover.rs` (while the screens change) and `src/note.rs` (short notices)
 - `src/steam.rs`: whether the Steam controller layout is in place, and installing it

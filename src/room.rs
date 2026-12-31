@@ -502,7 +502,7 @@ fn words(s: &App, k: &Kit, l: Light, n: Now, layer: &mut Vec<El>) -> El {
         }
     };
     // One more line when something is wrong. The missing TV is said above.
-    let no_layout = matches!(s.snap.layout, Layout::Found(..) | Layout::NoAccount) && !s.snap.layout.ready();
+    let no_layout = s.snap.layout == Layout::NoAccount || s.snap.layout.in_the_way();
     if let Some(p) = s.snap.problem.as_ref().filter(|p| *p != t(TV_MISSING)) {
         c = c.child(text(p.clone()).key("problem").role("alert").w_full().wrap().max_lines(2).font(TextStyle::new(15.0, 600.0).lh(21.0)).color(l.warn));
     } else if no_layout {

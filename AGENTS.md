@@ -1,6 +1,6 @@
 # Guide for AI assistants
 
-Bigger Picture is a Windows program that moves Steam Big Picture to a TV, switches the sound, and lets an Xbox-style controller run the desktop. Most people who send you here want it **installed and set up**. That is the first part. Working on the code is the second.
+Bigger Picture is a Windows program that moves Steam Big Picture to a TV, switches the sound, and lets an Xbox-style controller or a PlayStation 5 DualSense run the desktop. Most people who send you here want it **installed and set up**. That is the first part. Working on the code is the second.
 
 It used to be called TV Mode. The file, folder, process and download names still say so (`TV Mode.exe`, `TVMode`, `TV-Mode-windows-x64.zip`). Keep them: installed copies update by those names.
 
@@ -125,9 +125,9 @@ See whether they are already there:
 & "$env:USERPROFILE\TVMode\TV Mode.exe" --layout | Out-String
 ```
 
-It prints `ready`, `old` or `missing` for `controller_xbox360` (Xbox 360 and most other controllers in XInput mode) and `controller_xboxone` (Xbox One and Series, and controllers licensed by Xbox). If both are `ready` and `own_layouts` is empty, skip this step.
+It prints `ready`, `old` or `missing` for `controller_xbox360` (Xbox 360 and most other controllers in XInput mode), `controller_xboxone` (Xbox One and Series, and controllers licensed by Xbox) and `controller_ps5` (DualSense). If all are `ready` and `own_layouts` is empty, skip this step.
 
-Say this before running it: Steam will close and reopen, any running game has to be closed, and their current Steam desktop layout for Xbox controllers is replaced. A backup is kept.
+Say this before running it: Steam will close and reopen, any running game has to be closed, and their current Steam desktop layout for Xbox and DualSense controllers is replaced. A backup is kept.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\TVMode\Apply-SteamLayout.ps1"
@@ -175,7 +175,7 @@ Finish by telling them the buttons (README.md, "Controller") and that **Controll
 | "Big Picture is already open" | It was open before Bigger Picture. Press **Move it to the TV** |
 | After Big Picture, the wrong screen is the main one or the sound is wrong | It goes back to how things were before, which may have been wrong already. In **Settings**, **When Big Picture closes**, choose the main screen and the sound |
 | An update fails | The reason shows under **Bigger Picture version** in **Settings**; the installer's output is in `%TEMP%\tv-mode-update\install.log` |
-| The floating keyboard ignores the controller | It reads XInput, so the controller must be Xbox-style or in XInput mode |
+| The floating keyboard ignores the controller | It reads XInput and the DualSense, so any other controller must be Xbox-style or in XInput mode |
 
 It updates itself from GitHub releases (README.md, "Update or remove"). `"TV Mode.exe" --update` prints the version and any newer one. To remove it, follow the same section.
 

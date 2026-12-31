@@ -1,4 +1,4 @@
-# Installs the TV Mode desktop layout for Xbox-style controllers in Steam.
+# Installs the TV Mode desktop layout for Xbox-style and DualSense controllers in Steam.
 #   -OutDir <folder>   only write the layout files there (nothing in Steam changes)
 #   -Undo              put back the newest backup
 #   -Account <number>  another Steam account on this PC (default: the one signed in, or the last one)
@@ -32,7 +32,9 @@ if (-not $Account) { $Account = Find-Account }
 if ($Account -notmatch '^\d+$') { throw 'The account must be a number.' }
 $cfg    = "$steam\steamapps\common\Steam Controller Configs\$Account\config"
 $backup = Join-Path $PSScriptRoot 'backup'
-$types  = 'controller_xbox360', 'controller_xboxone'
+$types  = 'controller_xbox360', 'controller_xboxone', 'controller_ps5'
+# The layouts of Steam's own to build on. It has none named after the PS5: the PS4's are for both.
+function Get-Kin([string]$type) { if ($type -eq 'controller_ps5') { 'ps4' } else { 'xboxone' } }
 $utf8   = New-Object Text.UTF8Encoding $false
 
 function Get-Input([string]$name, [string[]]$bindings, [int]$repeat = 0) {
@@ -81,6 +83,13 @@ function Get-Layout([string]$type) {
             Get-Input 'button_x' 'key_press LEFT_CONTROL, TV or headset', 'key_press LEFT_ALT, TV or headset', 'key_press F8, TV or headset'
             Get-Input 'button_y' 'key_press LEFT_CONTROL, TV Mode', 'key_press LEFT_ALT, TV Mode', 'key_press F7, TV Mode')
     )
+    $touch = ''
+    if ($type -eq 'controller_ps5') {
+        # Each half of the touchpad is a mouse too, and pressing it clicks.
+        $groups += Get-Group 8 'absolute_mouse' @(Get-Input 'click' 'mouse_button LEFT, Click')
+        $groups += Get-Group 9 'absolute_mouse' @(Get-Input 'click' 'mouse_button LEFT, Click')
+        $touch = "`n`"8`" `"left_trackpad active`"`n`"9`" `"right_trackpad active`""
+    }
     @"
 "controller_mappings"
 {
@@ -89,7 +98,7 @@ function Get-Layout([string]$type) {
 "title" "TV Mode desktop"
 "description" "Mouse, keyboard and system controls for the Windows desktop."
 "creator" "-1"
-"progenitor" "local://controller_base/desktop_xboxone.vdf"
+"progenitor" "local://controller_base/desktop_$(Get-Kin $type).vdf"
 "url" "$url"
 "export_type" "unknown"
 "controller_type" "$type"
@@ -111,7 +120,7 @@ $($groups -join "`n")
 "2" "joystick active"
 "3" "right_joystick active"
 "4" "left_trigger active"
-"5" "right_trigger active"
+"5" "right_trigger active"$touch
 }
 }
 "settings" { }
@@ -149,7 +158,7 @@ function Get-ChordBase([string]$type) {
     $entry = [regex]::Match((Get-Configset $type), '"443510"\s*\{([^{}]*)\}').Groups[1].Value
     $own = if ($entry -match '"autosave"\s+"1"') { "$cfg\443510\$type.vdf" }
     elseif ($entry -match '"workshop"\s+"(\d+)"') { "$steam\steamapps\workshop\content\241100\$($Matches[1])\*_legacy.bin" }
-    foreach ($path in @($own, "$steam\controller_base\chord_xboxone.vdf") | Where-Object { $_ }) {
+    foreach ($path in @($own, "$steam\controller_base\chord_$(Get-Kin $type).vdf") | Where-Object { $_ }) {
         $file = Get-Item $path -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $file) { continue }
         $text = [IO.File]::ReadAllText($file.FullName).TrimEnd([char]0)

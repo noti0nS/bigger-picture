@@ -1,6 +1,7 @@
 //! How full the controller is. Windows knows the percentage of controllers on Bluetooth, and of those
-//! that speak Xbox's own language by cable or wireless adapter. The others only have XInput's four steps.
-use crate::keyboard;
+//! that speak Xbox's own language by cable or wireless adapter. A DualSense tells it in
+//! its own reports. The others only have XInput's four steps.
+use crate::{dualsense, keyboard};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -78,10 +79,12 @@ fn read() -> Option<Charge> {
     // Nobody else looks for controllers when no shortcut needs it.
     keyboard::read_pad();
     let pads = keyboard::connected();
-    if pads.is_empty() {
+    if pads.is_empty() && !dualsense::connected() {
         return None;
     }
-    pick(&by_bluetooth(), &by_windows(), &by_xinput(&pads))
+    // A DualSense says it by itself, once it sends full reports.
+    let others = pick(&by_bluetooth(), &by_windows(), &by_xinput(&pads));
+    dualsense::charges().into_iter().chain(others).min_by_key(Charge::rank)
 }
 
 /// The emptiest. The same controller can answer in all three ways, and then the percentage counts.

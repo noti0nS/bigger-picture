@@ -3,6 +3,7 @@
 mod battery;
 mod config;
 mod cover;
+mod dualsense;
 mod engine;
 mod games;
 mod games_page;
