@@ -3,10 +3,12 @@
 //!
 //! It never takes focus: text goes to whatever window was in front. Steam also turns the controller
 //! into a mouse on the desktop, so while this is open the input Steam makes up is dropped.
-use crate::config::KeyboardLook;
+use crate::config::{KeyboardLook, Typing};
+use crate::field::Watch;
 use crate::i18n::t;
 use crate::overlay::{bitmap, pump, rect, rgba};
-use crate::{dualsense, note, sys};
+use crate::voice::{self, Dictation};
+use crate::{dualsense, note, suggest, sys};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -39,6 +41,17 @@ static MOVED: Mutex<Option<KeyboardLook>> = Mutex::new(None);
 
 pub fn set_look(l: KeyboardLook) {
     *LOOK.lock().unwrap_or_else(|e| e.into_inner()) = l.sane();
+}
+
+/// How it helps with the typing, from the settings.
+static TYPING: Mutex<Typing> = Mutex::new(Typing::USUAL);
+
+pub fn set_typing(t: Typing) {
+    *TYPING.lock().unwrap_or_else(|e| e.into_inner()) = t;
+}
+
+fn typing() -> Typing {
+    *TYPING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn look() -> KeyboardLook {
@@ -216,7 +229,22 @@ enum Act {
     Adjust { dx: f32, dy: f32, grow: f32 },
     /// Done adjusting: keep where it is.
     Placed,
+    /// Put this suggestion in.
+    Use(usize),
+    /// Start listening.
+    Listen,
+    /// Enough said: write it down.
+    Said,
+    /// Stop listening, and forget it.
+    Hush,
     Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hearing {
+    Off,
+    Listening,
+    Writing,
 }
 
 /// Pixels a second with a stick pushed all the way, and how fast the size changes.
@@ -238,6 +266,20 @@ struct State {
     down: [bool; 2],
     /// The sticks move and resize the keyboard instead of choosing keys.
     adjust: bool,
+    /// How many words are offered above the keys, and the one chosen with the D-pad.
+    offers: usize,
+    pick: Option<usize>,
+    /// Dictation is turned on in the settings.
+    mic: bool,
+    hearing: Hearing,
+    /// Windows says that the field is for a password.
+    secret: bool,
+}
+
+impl State {
+    fn new() -> Self {
+        State { layer: Layer::Letters, shift: Shift::Off, at: [(2, 1); 2], down: [false; 2], adjust: false, offers: 0, pick: None, mic: false, hearing: Hearing::Off, secret: false }
+    }
 }
 
 /// Buttons that send a key, and repeat it while held.
@@ -264,8 +306,7 @@ struct Keys {
 impl Keys {
     /// Anything already held (like the button that opened us) counts only after it is let go.
     fn new(pad: Pad) -> Self {
-        let state = State { layer: Layer::Letters, shift: Shift::Off, at: [(2, 1); 2], down: [false; 2], adjust: false };
-        Keys { state, was: pad, held: None, last: None }
+        Keys { state: State::new(), was: pad, held: None, last: None }
     }
 
     fn step(&mut self, pad: Pad, now: Instant) -> Vec<Act> {
@@ -277,10 +318,23 @@ impl Keys {
         let pressed = |b: XINPUT_GAMEPAD_BUTTON_FLAGS| pad.buttons & b.0 != 0 && was.buttons & b.0 == 0;
         let released = |b: XINPUT_GAMEPAD_BUTTON_FLAGS| was.buttons & b.0 != 0 && pad.buttons & b.0 == 0;
 
+        // While it listens there is only "done" and "cancel".
+        if s.hearing != Hearing::Off {
+            s.down = [false; 2];
+            self.held = None;
+            if released(XINPUT_GAMEPAD_B) {
+                acts.push(Act::Hush);
+            } else if s.hearing == Hearing::Listening && (pressed(XINPUT_GAMEPAD_A) || pressed(XINPUT_GAMEPAD_LEFT_THUMB)) {
+                acts.push(Act::Said);
+            }
+            return acts;
+        }
+
         // The right stick pressed in: move and resize with the sticks, until it is pressed again.
         if pressed(XINPUT_GAMEPAD_RIGHT_THUMB) {
             s.adjust = !s.adjust;
             s.down = [false; 2];
+            s.pick = None;
             self.held = None;
             if !s.adjust {
                 acts.push(Act::Placed);
@@ -302,6 +356,31 @@ impl Keys {
             return acts;
         }
 
+        if pressed(XINPUT_GAMEPAD_LEFT_THUMB) && s.mic && !s.secret {
+            s.pick = None;
+            self.held = None;
+            acts.push(Act::Listen);
+            return acts;
+        }
+        // Up to the words offered, along them, and back down. With none, the D-pad moves the text cursor.
+        s.pick = s.pick.filter(|i| *i < s.offers);
+        let picking = s.pick;
+        if let Some(i) = picking {
+            if pressed(XINPUT_GAMEPAD_DPAD_LEFT) {
+                s.pick = Some(i.saturating_sub(1));
+            } else if pressed(XINPUT_GAMEPAD_DPAD_RIGHT) {
+                s.pick = Some((i + 1).min(s.offers - 1));
+            } else if pressed(XINPUT_GAMEPAD_DPAD_DOWN) {
+                s.pick = None;
+            } else if pressed(XINPUT_GAMEPAD_A) {
+                s.pick = None;
+                acts.push(Act::Use(i));
+            }
+        } else if pressed(XINPUT_GAMEPAD_DPAD_UP) && s.offers > 0 {
+            s.pick = Some(0);
+        }
+        let taken = picking.is_some() || s.pick.is_some();
+
         for (button, layer) in [(XINPUT_GAMEPAD_LEFT_SHOULDER, Layer::Accents), (XINPUT_GAMEPAD_RIGHT_SHOULDER, Layer::Symbols)] {
             if pressed(button) {
                 s.layer = if s.layer == layer { Layer::Letters } else { layer };
@@ -321,6 +400,7 @@ impl Keys {
             }
             s.down[side] = pad.triggers[side];
             if pad.triggers[side] && !was.triggers[side] {
+                s.pick = None;
                 acts.push(Act::Type(key(s.layer, s.shift != Shift::Off, side, s.at[side])));
                 if s.shift == Shift::Once {
                     s.shift = Shift::Off;
@@ -328,7 +408,10 @@ impl Keys {
             }
         }
         for (button, vk) in REPEAT {
-            if pressed(button) {
+            // A and the D-pad belong to the words offered while one is chosen.
+            let for_words = taken && (button == XINPUT_GAMEPAD_A || [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].contains(&vk));
+            if pressed(button) && !for_words {
+                s.pick = None;
                 acts.push(Act::Press(vk));
                 self.held = Some((button.0, vk, now + FIRST_REPEAT));
             }
@@ -349,26 +432,29 @@ impl Keys {
     }
 }
 
-fn send(act: Act) {
-    let input = |vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS| INPUT {
+fn input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } },
-    };
-    let mut all = Vec::new();
-    match act {
-        Act::Type(c) => {
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                all.push(input(VIRTUAL_KEY(0), *unit, KEYEVENTF_UNICODE));
-                all.push(input(VIRTUAL_KEY(0), *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-            }
-        }
-        Act::Press(vk) => {
-            let arrow = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].contains(&vk);
-            let extra = if arrow { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-            all.push(input(vk, 0, extra));
-            all.push(input(vk, 0, extra | KEYEVENTF_KEYUP));
-        }
-        Act::Adjust { .. } | Act::Placed | Act::Close => {}
+    }
+}
+
+fn press(vk: VIRTUAL_KEY) -> [INPUT; 2] {
+    let arrow = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].contains(&vk);
+    let extra = if arrow { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    [input(vk, 0, extra), input(vk, 0, extra | KEYEVENTF_KEYUP)]
+}
+
+fn send_key(vk: VIRTUAL_KEY) {
+    unsafe { SendInput(&press(vk), size_of::<INPUT>() as i32) };
+}
+
+/// Takes back so many characters and types these.
+fn send_text(erase: usize, text: &str) {
+    let mut all: Vec<INPUT> = (0..erase).flat_map(|_| press(VK_BACK)).collect();
+    for unit in text.encode_utf16() {
+        all.push(input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
+        all.push(input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
     unsafe { SendInput(&all, size_of::<INPUT>() as i32) };
 }
@@ -490,18 +576,27 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     unsafe { DefWindowProcW(h, msg, wp, lp) }
 }
 
+/// How often the picture of what is heard moves.
+const FRAME: Duration = Duration::from_millis(45);
+
 unsafe fn run(pad: Pad) -> Result<()> {
     unsafe {
         // Before anything else: a trigger pulled while the window is being made would click.
         let _hooks = Hooks::new()?;
         let mut view = View::new(look())?;
         let mut keys = Keys::new(pad);
-        view.draw(&keys.state)?;
-        let _ = ShowWindow(view.window, SW_SHOWNOACTIVATE);
+        let mut field = Watch::new();
+        let mut text = suggest::Typing::default();
+        let mut shown = Shown::default();
+        let mut dictation: Option<Dictation> = None;
+        let mut frame = Instant::now();
+        let mut first = true;
         let mut missing: Option<Instant> = None;
         'open: while !CLOSE.load(SeqCst) {
-            MsgWaitForMultipleObjects(None, false, 8, QS_ALLINPUT);
-            pump();
+            if !first {
+                MsgWaitForMultipleObjects(None, false, 8, QS_ALLINPUT);
+                pump();
+            }
             let Some(pad) = read_pad() else {
                 // A controller that switched itself off would leave the keyboard stuck open.
                 if missing.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3) {
@@ -510,20 +605,101 @@ unsafe fn run(pad: Pad) -> Result<()> {
                 continue;
             };
             missing = None;
+            let set = typing();
             let before = keys.state;
-            let mut redraw = view.opacity != look().opacity;
+            let mut redraw = first || view.opacity != look().opacity;
+            if let Some(plain) = field.moved() {
+                text.leave(plain && set.learn);
+            }
+            keys.state.secret = field.secret();
+            keys.state.mic = set.voice;
+            if field.secret() {
+                // Not even kept to offer the next word. Nothing is listened to, either.
+                text.leave(false);
+                dictation = None;
+            }
             for act in keys.step(pad, Instant::now()) {
                 match act {
                     Act::Close => break 'open,
                     Act::Adjust { dx, dy, grow } => redraw |= view.adjust(dx, dy, grow)?,
                     Act::Placed => remember(view.look()),
-                    _ => send(act),
+                    Act::Type(c) => {
+                        let close_up = text.typed(c);
+                        send_text(usize::from(close_up), c.encode_utf8(&mut [0; 4]));
+                    }
+                    Act::Press(vk) => {
+                        match vk {
+                            VK_SPACE => {
+                                text.typed(' ');
+                            }
+                            VK_BACK => text.erased(),
+                            // On to another field, perhaps, or another place in this one.
+                            _ => text.leave(set.learn && field.plain()),
+                        }
+                        if vk == VK_RETURN || vk == VK_TAB {
+                            field.ask_again();
+                        }
+                        send_key(vk);
+                    }
+                    Act::Use(i) => {
+                        if let Some(word) = shown.offers.get(i) {
+                            let put = text.used(word);
+                            send_text(put.erase, &put.text);
+                        }
+                    }
+                    Act::Listen if voice::status(set.voice_model) == voice::Status::Ready => {
+                        shown.heard = [0.0; BARS];
+                        dictation = Some(Dictation::start(set.voice_model));
+                    }
+                    Act::Listen => note::tell(note::Note::new(note::Icon::None, t("Dictation is not ready yet"), t("Bigger Picture shows how it is going, in Settings, Keyboard"))),
+                    Act::Said => {
+                        if let Some(d) = &dictation {
+                            d.done();
+                        }
+                    }
+                    Act::Hush => dictation = None,
                 }
             }
+            if let Some(answer) = dictation.as_ref().and_then(Dictation::answer) {
+                dictation = None;
+                match answer {
+                    Ok(said) if said.is_empty() => note::show(t("Nothing was heard").into()),
+                    Ok(said) => {
+                        let said = if text.needs_space() { format!(" {said}") } else { said };
+                        send_text(0, &said);
+                        text.said(&said);
+                    }
+                    Err(why) => note::show(why),
+                }
+            }
+            keys.state.hearing = match &dictation {
+                None => Hearing::Off,
+                Some(d) if d.is_writing() => Hearing::Writing,
+                Some(_) => Hearing::Listening,
+            };
+            if let Some(d) = &dictation
+                && frame.elapsed() >= FRAME
+            {
+                frame = Instant::now();
+                shown.heard.rotate_left(1);
+                shown.heard[BARS - 1] = if d.is_writing() { 0.0 } else { d.loudness() };
+                redraw = true;
+            }
+            let offers = if set.suggest && !field.secret() && dictation.is_none() { text.offers(crate::i18n::code()) } else { Vec::new() };
+            if offers != shown.offers {
+                keys.state.offers = offers.len();
+                keys.state.pick = keys.state.pick.filter(|i| *i < offers.len());
+                shown.offers = offers;
+                redraw = true;
+            }
             if keys.state != before || redraw {
-                view.draw(&keys.state)?;
+                view.draw(&keys.state, &shown)?;
+            }
+            if std::mem::take(&mut first) {
+                let _ = ShowWindow(view.window, SW_SHOWNOACTIVATE);
             }
         }
+        text.leave(typing().learn && field.plain());
         if keys.state.adjust {
             remember(view.look());
         }
@@ -553,21 +729,44 @@ pub fn connected() -> Vec<u32> {
 }
 
 const WIDTH: f32 = 1060.0;
-const HEIGHT: f32 = 344.0;
+const HEIGHT: f32 = 386.0;
 const PAD: f32 = 24.0;
+/// The words offered, above the keys.
+const STRIP: f32 = 20.0;
+const STRIP_H: f32 = 52.0;
+const KEYS: f32 = STRIP + STRIP_H + 12.0;
+/// The buttons, below them.
+const FOOT: f32 = KEYS + 3.0 * (KEY_H + GAP) + 4.0;
+const FOOT_H: f32 = 56.0;
 const GAP: f32 = 8.0;
 /// Between the halves.
 const SPLIT: f32 = 44.0;
 const KEY_H: f32 = 66.0;
 
+/// How many bars show what is heard.
+const BARS: usize = 56;
+
+/// What is drawn besides the state of the keys.
+struct Shown {
+    offers: Vec<String>,
+    /// How loud it was, the latest last.
+    heard: [f32; BARS],
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown { offers: Vec::new(), heard: [0.0; BARS] }
+    }
+}
+
 struct View {
     window: HWND,
     dc: HDC,
     bitmap: HBITMAP,
+    bits: *mut u8,
     target: ID2D1DCRenderTarget,
     key_font: IDWriteTextFormat,
     small: IDWriteTextFormat,
-    small_left: IDWriteTextFormat,
     /// What to do while it is being moved: more than one line when it has to.
     message: IDWriteTextFormat,
     write: IDWriteFactory,
@@ -644,7 +843,7 @@ impl View {
             let window = CreateWindowExW(style, class, w!("Bigger Picture keyboard"), WS_POPUP, origin.x, origin.y, size.cx, size.cy, None, None, None, None)?;
 
             let dc = CreateCompatibleDC(None);
-            let bitmap = bitmap(dc, size)?.0;
+            let (bitmap, bits) = bitmap(dc, size)?;
 
             // Drawn by the processor: it changes only when a stick moves to another key.
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -667,10 +866,9 @@ impl View {
             };
             let key_font = font(27.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER)?;
             let small = font(14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            let small_left = font(15.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let message = font(27.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER)?;
             message.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
-            Ok(View { window, dc, bitmap, target, key_font, small, small_left, message, write, size, origin, scale, area, base, opacity: look.opacity })
+            Ok(View { window, dc, bitmap, bits, target, key_font, small, message, write, size, origin, scale, area, base, opacity: look.opacity })
         }
     }
 
@@ -691,7 +889,7 @@ impl View {
                 self.scale = scale;
                 self.size = SIZE { cx: (WIDTH * scale) as i32, cy: (HEIGHT * scale) as i32 };
                 let old = self.bitmap;
-                self.bitmap = bitmap(self.dc, self.size)?.0;
+                (self.bitmap, self.bits) = bitmap(self.dc, self.size)?;
                 let _ = DeleteObject(old.into());
                 self.target.SetDpi(96.0 * scale, 96.0 * scale);
             }
@@ -746,17 +944,194 @@ impl View {
         }
     }
 
-    /// How wide one line of a hint is.
-    unsafe fn measure(&self, s: &str) -> Result<f32> {
+    /// One line, in smaller letters when it would not fit. Says how wide it came out.
+    unsafe fn line(&self, s: &str, r: D2D_RECT_F, size: f32, weight: DWRITE_FONT_WEIGHT, middle: bool, c: D2D1_COLOR_F) -> Result<f32> {
         unsafe {
-            let s: Vec<u16> = s.encode_utf16().collect();
-            let mut m = DWRITE_TEXT_METRICS::default();
-            self.write.CreateTextLayout(&s, &self.small_left, 10_000.0, 100.0)?.GetMetrics(&mut m)?;
-            Ok(m.widthIncludingTrailingWhitespace.ceil())
+            let units: Vec<u16> = s.encode_utf16().collect();
+            let layout = |size: f32| -> Result<(IDWriteTextFormat, f32)> {
+                let f = self.write.CreateTextFormat(w!("Segoe UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from(crate::i18n::code()))?;
+                f.SetTextAlignment(if middle { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING })?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                self.write.CreateTextLayout(&units, &f, 10_000.0, 100.0)?.GetMetrics(&mut m)?;
+                Ok((f, m.widthIncludingTrailingWhitespace.ceil()))
+            };
+            let room = r.right - r.left;
+            let (mut f, mut wide) = layout(size)?;
+            if wide > room {
+                (f, wide) = layout((size * room / wide * 0.99).max(8.0))?;
+            }
+            self.text(s, &f, r, c)?;
+            Ok(wide)
         }
     }
 
-    unsafe fn draw(&mut self, s: &State) -> Result<()> {
+    unsafe fn stroke(&self, points: &[(f32, f32)], width: f32, c: D2D1_COLOR_F) -> Result<()> {
+        unsafe {
+            let b = self.target.CreateSolidColorBrush(&c, None)?;
+            for p in points.windows(2) {
+                let at = |p: (f32, f32)| windows_numerics::Vector2 { X: p.0, Y: p.1 };
+                self.target.DrawLine(at(p[0]), at(p[1]), &b, width, None);
+            }
+            Ok(())
+        }
+    }
+
+    /// The name of a button, in its round mark.
+    unsafe fn pill(&self, name: &str, x: f32, middle: f32, on: bool, dim: f32) -> Result<f32> {
+        unsafe {
+            let wide = if name.chars().count() > 1 { 36.0 } else { 28.0 };
+            let r = rect(x, middle - 14.0, wide, 28.0);
+            self.fill(r, 14.0, if on { rgba(DARK, 0.16) } else { rgba(0xffffff, 0.12 * dim) })?;
+            self.text(name, &self.small, r, if on { rgba(DARK, 1.0) } else { rgba(INK, dim) })?;
+            Ok(wide)
+        }
+    }
+
+    /// A key in the bottom row: the button that presses it, and what it does.
+    unsafe fn button(&self, name: &str, what: &str, r: D2D_RECT_F, on: bool, dim: f32) -> Result<()> {
+        unsafe {
+            self.fill(r, 14.0, if on { rgba(AMBER, dim) } else { rgba(0xffffff, 0.06 * dim) })?;
+            let wide = if name.chars().count() > 1 { 36.0 } else { 28.0 };
+            let room = r.right - r.left - 24.0 - wide - 9.0;
+            let ink = if on { rgba(DARK, 1.0) } else { rgba(INK, dim) };
+            // Measured by drawing it out of sight, so the two can sit in the middle together.
+            let long = self.line(what, rect(0.0, -200.0, room, 20.0), 16.0, DWRITE_FONT_WEIGHT_NORMAL, false, ink)?.min(room);
+            let left = (r.left + r.right - wide - 9.0 - long) / 2.0;
+            let middle = (r.top + r.bottom) / 2.0;
+            self.pill(name, left, middle, on, dim)?;
+            self.line(what, rect(left + wide + 9.0, r.top, long + 1.0, r.bottom - r.top), 16.0, DWRITE_FONT_WEIGHT_NORMAL, false, ink)?;
+            Ok(())
+        }
+    }
+
+    /// A microphone, around this point.
+    unsafe fn mic(&self, x: f32, y: f32, c: D2D1_COLOR_F) -> Result<()> {
+        unsafe {
+            self.fill(rect(x - 4.0, y - 11.0, 8.0, 14.0), 4.0, c)?;
+            let cup: Vec<_> = (0..=12).map(|i| (i as f32 / 12.0 * std::f32::consts::PI).sin_cos()).map(|(s, c)| (x - c * 7.5, y - 1.0 + s * 7.5)).collect();
+            self.stroke(&cup, 1.8, c)?;
+            self.stroke(&[(x, y + 6.5), (x, y + 11.0)], 1.8, c)?;
+            self.stroke(&[(x - 4.5, y + 11.0), (x + 4.5, y + 11.0)], 1.8, c)
+        }
+    }
+
+    /// Above the keys: the microphone, the words offered, and what R3 and B do.
+    unsafe fn strip(&self, s: &State, shown: &Shown, dim: f32) -> Result<()> {
+        unsafe {
+            let middle = STRIP + STRIP_H / 2.0;
+            if s.hearing != Hearing::Off {
+                let what = if s.hearing == Hearing::Listening { t("Listening") } else { t("Writing it down") };
+                self.line(what, rect(PAD, STRIP, WIDTH - PAD * 2.0, STRIP_H), 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, rgba(AMBER, 1.0))?;
+                return Ok(());
+            }
+            let quiet = rgba(0xa9a9b0, dim);
+            let mut left = PAD;
+            if s.mic {
+                let faint = if s.secret { 0.35 * dim } else { dim };
+                self.pill("L3", left + 8.0, middle, false, faint)?;
+                self.mic(left + 66.0, middle, rgba(INK, faint))?;
+                left += 96.0 + 12.0;
+            }
+            // Moving and closing, at the other end.
+            let right = WIDTH - PAD - 176.0;
+            self.pill("R3", right + 8.0, middle, false, dim)?;
+            let (x, y) = (right + 64.0, middle);
+            self.stroke(&[(x - 9.0, y), (x + 9.0, y)], 1.8, quiet)?;
+            self.stroke(&[(x, y - 9.0), (x, y + 9.0)], 1.8, quiet)?;
+            for (a, b) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                let tip = (x + a * 10.0, y + b * 10.0);
+                let back = |side: f32| (tip.0 - a * 3.5 + b * side, tip.1 - b * 3.5 + a * side);
+                self.stroke(&[back(3.5), tip, back(-3.5)], 1.8, quiet)?;
+            }
+            self.pill("B", right + 104.0, middle, false, dim)?;
+            let (x, y) = (right + 152.0, middle);
+            self.stroke(&[(x - 6.0, y - 6.0), (x + 6.0, y + 6.0)], 1.8, quiet)?;
+            self.stroke(&[(x - 6.0, y + 6.0), (x + 6.0, y - 6.0)], 1.8, quiet)?;
+
+            let room = right - 12.0 - left;
+            if s.secret {
+                let (x, y) = (left + 14.0, middle);
+                self.fill(rect(x - 7.0, y - 2.0, 14.0, 11.0), 2.5, quiet)?;
+                self.stroke(&[(x - 4.5, y - 1.0), (x - 4.5, y - 6.0), (x - 2.5, y - 9.0), (x + 2.5, y - 9.0), (x + 4.5, y - 6.0), (x + 4.5, y - 1.0)], 1.8, quiet)?;
+                self.line(t("Password: no suggestions, and nothing is kept"), rect(left + 34.0, STRIP, room - 34.0, STRIP_H), 16.0, DWRITE_FONT_WEIGHT_NORMAL, false, quiet)?;
+                return Ok(());
+            }
+            if shown.offers.is_empty() {
+                return Ok(());
+            }
+            self.pill("\u{2191}", left, middle, false, dim)?;
+            let left = left + 28.0 + 12.0;
+            let cell = (right - 12.0 - left - 12.0 * 2.0) / suggest::SHOWN as f32;
+            for (i, word) in shown.offers.iter().enumerate() {
+                let r = rect(left + i as f32 * (cell + 12.0), STRIP, cell, STRIP_H);
+                let chosen = s.pick == Some(i);
+                if chosen {
+                    self.fill(r, 14.0, rgba(AMBER, 1.0))?;
+                }
+                let ink = if chosen { rgba(DARK, 1.0) } else { rgba(INK, if i == 0 { dim } else { 0.75 * dim }) };
+                self.line(word, rect(r.left + 10.0, STRIP, cell - 20.0, STRIP_H), 22.0, DWRITE_FONT_WEIGHT_NORMAL, true, ink)?;
+            }
+            Ok(())
+        }
+    }
+
+    /// In place of the keys, while it listens.
+    unsafe fn hearing(&self, s: &State, shown: &Shown) -> Result<()> {
+        unsafe {
+            let all = rect(PAD, KEYS, WIDTH - PAD * 2.0, 3.0 * (KEY_H + GAP) - GAP);
+            self.fill(all, 18.0, rgba(0xffffff, 0.05))?;
+            let step = (all.right - all.left - 120.0) / BARS as f32;
+            let middle = all.top + 88.0;
+            for (i, loud) in shown.heard.iter().enumerate() {
+                let high = 6.0 + loud * 104.0;
+                let c = rgba(AMBER, if s.hearing == Hearing::Listening { 1.0 } else { 0.4 });
+                self.fill(rect(all.left + 60.0 + i as f32 * step, middle - high / 2.0, step * 0.55, high), step * 0.275, c)?;
+            }
+            let what = if s.hearing == Hearing::Listening { t("Speak normally. The text goes in when you stop.") } else { "" };
+            self.line(what, rect(all.left + 24.0, all.bottom - 54.0, all.right - all.left - 48.0, 34.0), 18.0, DWRITE_FONT_WEIGHT_NORMAL, true, rgba(0xa9a9b0, 1.0))?;
+            Ok(())
+        }
+    }
+
+    /// Below the keys: what the other buttons do, each a key of its own.
+    unsafe fn foot(&self, s: &State) -> Result<()> {
+        unsafe {
+            // A width of 0 takes what the others leave.
+            let row = |keys: &[(&str, &str, f32, bool, f32)]| -> Result<()> {
+                let fixed: f32 = keys.iter().map(|k| k.2).sum();
+                let rest = keys.iter().filter(|k| k.2 == 0.0).count().max(1) as f32;
+                let free = (WIDTH - PAD * 2.0 - fixed - GAP * (keys.len() - 1) as f32) / rest;
+                let mut left = PAD;
+                for &(name, what, wide, on, dim) in keys {
+                    let wide = if wide == 0.0 { free } else { wide };
+                    self.button(name, what, rect(left, FOOT, wide, FOOT_H), on, dim)?;
+                    left += wide + GAP;
+                }
+                Ok(())
+            };
+            if s.hearing != Hearing::Off {
+                let listening = s.hearing == Hearing::Listening;
+                return row(&[("A", t("Done"), 0.0, listening, if listening { 1.0 } else { 0.35 }), ("B", t("Cancel"), 334.0, false, 1.0)]);
+            }
+            if s.adjust {
+                return row(&[("LS", t("Move"), 250.0, false, 1.0), ("RS", t("Size"), 250.0, false, 1.0), ("A", t("Done"), 0.0, true, 1.0)]);
+            }
+            let caps = if s.shift == Shift::Lock { t("Caps") } else { t("Shift") };
+            let space = if s.pick.is_some() { t("Use word") } else { t("Space") };
+            row(&[
+                ("Y", caps, 132.0, s.shift != Shift::Off, 1.0),
+                ("LB", t("Accents"), 140.0, s.layer == Layer::Accents, 1.0),
+                ("A", space, 0.0, s.pick.is_some(), 1.0),
+                ("RB", "123", 112.0, s.layer == Layer::Symbols, 1.0),
+                ("X", t("Delete"), 132.0, false, 1.0),
+                ("\u{2630}", t("Enter"), 132.0, false, 1.0),
+            ])
+        }
+    }
+
+    unsafe fn draw(&mut self, s: &State, shown: &Shown) -> Result<()> {
         unsafe {
             let all = RECT { left: 0, top: 0, right: self.size.cx, bottom: self.size.cy };
             self.target.BindDC(self.dc, &all)?;
@@ -770,83 +1145,92 @@ impl View {
                 self.outline(panel, 26.0, rgba(0xffffff, 0.12))?;
             }
             // While it is being moved, the keys step back behind what to do.
-            let dim = if s.adjust { 0.3 } else { 1.0 };
-
-            let key_w = (WIDTH - PAD * 2.0 - SPLIT - GAP * 8.0) / 10.0;
-            let half = key_w * 5.0 + GAP * 4.0;
-            let shift = s.shift != Shift::Off;
-            for side in 0..2 {
-                let left = PAD + side as f32 * (half + SPLIT);
-                for row in 0..3 {
-                    for col in 0..5 {
-                        let r = rect(left + col as f32 * (key_w + GAP), PAD + row as f32 * (KEY_H + GAP), key_w, KEY_H);
-                        let here = s.at[side] == (col, row);
-                        let (bg, ink) = match (here && !s.adjust, s.down[side]) {
-                            (true, true) => (rgba(0xffffff, 1.0), rgba(DARK, 1.0)),
-                            (true, false) => (rgba(AMBER, 1.0), rgba(DARK, 1.0)),
-                            _ => (rgba(0xffffff, 0.06 * dim), rgba(INK, dim)),
-                        };
-                        self.fill(r, 14.0, bg)?;
-                        self.text(&key(s.layer, shift, side, (col, row)).to_string(), &self.key_font, r, ink)?;
-                    }
-                }
+            let dim = if s.adjust { 0.12 } else { 1.0 };
+            self.strip(s, shown, dim)?;
+            if s.hearing == Hearing::Off {
+                self.keys(s, dim)?;
+            } else {
+                self.hearing(s, shown)?;
             }
-
             if s.adjust {
-                let middle = rect(PAD, PAD, WIDTH - PAD * 2.0, 3.0 * (KEY_H + GAP) - GAP);
+                let middle = rect(PAD, KEYS, WIDTH - PAD * 2.0, 3.0 * (KEY_H + GAP) - GAP);
                 self.text(t("Left stick moves it. Right stick up or down changes its size."), &self.message, middle, rgba(INK, 1.0))?;
             }
-            let typing = [
-                ("LT RT", t("Type"), false),
-                ("A", t("Space"), false),
-                ("X", t("Delete"), false),
-                ("Y", if s.shift == Shift::Lock { t("Caps") } else { t("Shift") }, shift),
-                ("LB", t("Accents"), s.layer == Layer::Accents),
-                ("RB", "123", s.layer == Layer::Symbols),
-                ("\u{2630}", t("Enter"), false),
-                ("R3", t("Move"), false),
-                ("B", t("Close"), false),
-            ];
-            let moving = [("LS", t("Move"), true), ("RS", t("Size"), true), ("A", t("Done"), false), ("B", t("Done"), false), ("R3", t("Done"), false)];
-            let hints: &[(&str, &str, bool)] = if s.adjust { &moving } else { &typing };
-            let cell = (WIDTH - PAD * 2.0) / typing.len() as f32;
-            let top = PAD + 3.0 * (KEY_H + GAP) + 24.0;
-            let wide = |button: &str| match button.chars().count() {
-                1 => 28.0,
-                2 => 36.0,
-                _ => 58.0,
-            };
-            let words = hints.iter().map(|h| self.measure(h.1)).collect::<Result<Vec<f32>>>()?;
-            // Each in its own equal place, unless a longer language needs them packed by their width.
-            let even = hints.iter().zip(&words).all(|(h, long)| 4.0 + wide(h.0) + 9.0 + long <= cell);
-            let pills: f32 = hints.iter().map(|h| wide(h.0) + 9.0).sum();
-            let room = WIDTH - PAD * 2.0 - pills - 8.0 * (hints.len() - 1) as f32;
-            let all_words: f32 = words.iter().sum();
-            // Still too long: smaller letters.
-            let shrink = if even { 1.0 } else { (room / all_words).min(1.0) };
-            let font = if shrink < 1.0 {
-                let f = self.write.CreateTextFormat(w!("Segoe UI"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.0 * shrink, &HSTRING::from(crate::i18n::code()))?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                f
-            } else {
-                self.small_left.clone()
-            };
-            let mut next = PAD;
-            for (i, &(button, what, on)) in hints.iter().enumerate() {
-                let w = wide(button);
-                let left = if even { PAD + i as f32 * cell + 4.0 } else { next };
-                next = left + w + 9.0 + words[i] * shrink + 8.0;
-                let pill = rect(left, top, w, 28.0);
-                self.fill(pill, 14.0, if on { rgba(AMBER, 1.0) } else { rgba(0xffffff, 0.12) })?;
-                self.text(button, &self.small, pill, if on { rgba(DARK, 1.0) } else { rgba(INK, 1.0) })?;
-                self.text(what, &font, rect(pill.right + 9.0, top, cell.max(words[i] + 2.0), 28.0), if on { rgba(AMBER, 1.0) } else { rgba(0xa9a9b0, 1.0) })?;
-            }
+            self.foot(s)?;
             self.target.EndDraw(None, None)?;
             self.opacity = look().opacity;
             self.present()
         }
     }
+
+    unsafe fn keys(&self, s: &State, dim: f32) -> Result<()> {
+        unsafe {
+            let key_w = (WIDTH - PAD * 2.0 - SPLIT - GAP * 8.0) / 10.0;
+            let half = key_w * 5.0 + GAP * 4.0;
+            for side in 0..2 {
+                let left = PAD + side as f32 * (half + SPLIT);
+                for row in 0..3 {
+                    for col in 0..5 {
+                        let r = rect(left + col as f32 * (key_w + GAP), KEYS + row as f32 * (KEY_H + GAP), key_w, KEY_H);
+                        let here = s.at[side] == (col, row) && !s.adjust;
+                        // While a word is being chosen, where the sticks point steps back.
+                        let (bg, ink) = match (here && s.pick.is_none(), s.down[side]) {
+                            (true, true) => (rgba(0xffffff, 1.0), rgba(DARK, 1.0)),
+                            (true, false) => (rgba(AMBER, 1.0), rgba(DARK, 1.0)),
+                            _ => (rgba(0xffffff, 0.06 * dim), rgba(INK, dim)),
+                        };
+                        self.fill(r, 14.0, bg)?;
+                        self.text(&key(s.layer, s.shift != Shift::Off, side, (col, row)).to_string(), &self.key_font, r, ink)?;
+                        if here && s.pick.is_some() {
+                            self.outline(rect(r.left + 0.5, r.top + 0.5, key_w - 1.0, KEY_H - 1.0), 13.5, rgba(AMBER, 0.8))?;
+                        } else if here {
+                            let tag = rect(r.right - 32.0, r.top + 5.0, 26.0, 16.0);
+                            self.line(["LT", "RT"][side], tag, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, true, rgba(DARK, 0.75))?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Drawn into a file, for `--overlay`.
+pub fn picture(what: &str, path: &str) -> Result<()> {
+    let mut s = State::new();
+    let mut shown = Shown::default();
+    let language = crate::i18n::code();
+    let mut typed = suggest::Typing::default();
+    let start = if language == "pt-BR" { "receita de bolo de cen" } else { "th" };
+    start.chars().for_each(|c| {
+        typed.typed(c);
+    });
+    s.mic = true;
+    s.at = [(2, 0), (3, 1)];
+    match what {
+        "keyboard-word" => s.pick = Some(1),
+        "keyboard-empty" => s.mic = false,
+        "keyboard-password" => s.secret = true,
+        "keyboard-moving" => s.adjust = true,
+        "keyboard-shift" => (s.shift, s.layer) = (Shift::Lock, Layer::Accents),
+        "keyboard-voice" => s.hearing = Hearing::Listening,
+        "keyboard-writing" => s.hearing = Hearing::Writing,
+        _ => {}
+    }
+    if !matches!(what, "keyboard-empty" | "keyboard-password") {
+        shown.offers = typed.offers(language);
+    }
+    if what == "keyboard-voice" {
+        shown.heard = std::array::from_fn(|i| ((i as f32 * 0.55).sin() * (i as f32 * 0.17).cos()).abs() * 0.9);
+    }
+    s.offers = shown.offers.len();
+    unsafe {
+        let mut v = View::new(KeyboardLook { place: None, size: 1.0, opacity: 100 })?;
+        v.draw(&s, &shown)?;
+        let _ = GdiFlush();
+        let _ = crate::overlay::save(v.bits, v.size, path);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -906,6 +1290,71 @@ mod tests {
 
         assert!(k.step(button(XINPUT_GAMEPAD_B), t).is_empty());
         assert_eq!(k.step(rest, t), [Act::Close]);
+    }
+
+    #[test]
+    fn the_d_pad_chooses_a_word_when_there_is_one() {
+        let (t, rest) = (Instant::now(), Pad::default());
+        let mut k = Keys::new(rest);
+        let tap = |k: &mut Keys, b: XINPUT_GAMEPAD_BUTTON_FLAGS| {
+            let acts = k.step(Pad { buttons: b.0, ..rest }, t);
+            // Held for longer, it does nothing more by itself here.
+            k.step(rest, t);
+            acts
+        };
+        // No words: it moves the text cursor, as before.
+        assert_eq!(tap(&mut k, XINPUT_GAMEPAD_DPAD_UP), [Act::Press(VK_UP)]);
+        k.state.offers = 3;
+        assert!(tap(&mut k, XINPUT_GAMEPAD_DPAD_UP).is_empty());
+        assert_eq!(k.state.pick, Some(0));
+        tap(&mut k, XINPUT_GAMEPAD_DPAD_LEFT);
+        assert_eq!(k.state.pick, Some(0));
+        for _ in 0..4 {
+            assert!(tap(&mut k, XINPUT_GAMEPAD_DPAD_RIGHT).is_empty());
+        }
+        assert_eq!(tap(&mut k, XINPUT_GAMEPAD_A), [Act::Use(2)]);
+        assert_eq!(k.state.pick, None);
+        // Back down to the keys, where A is the space again.
+        tap(&mut k, XINPUT_GAMEPAD_DPAD_UP);
+        assert!(tap(&mut k, XINPUT_GAMEPAD_DPAD_DOWN).is_empty());
+        assert_eq!(tap(&mut k, XINPUT_GAMEPAD_A), [Act::Press(VK_SPACE)]);
+        assert_eq!(tap(&mut k, XINPUT_GAMEPAD_DPAD_DOWN), [Act::Press(VK_DOWN)]);
+        // The words went away while one was chosen.
+        tap(&mut k, XINPUT_GAMEPAD_DPAD_UP);
+        k.state.offers = 0;
+        assert_eq!(tap(&mut k, XINPUT_GAMEPAD_A), [Act::Press(VK_SPACE)]);
+        // Using a word with the button still down does not repeat a space.
+        k.state.offers = 1;
+        tap(&mut k, XINPUT_GAMEPAD_DPAD_UP);
+        let a = Pad { buttons: XINPUT_GAMEPAD_A.0, ..rest };
+        assert_eq!(k.step(a, t), [Act::Use(0)]);
+        assert!(k.step(a, t + Duration::from_secs(2)).is_empty());
+    }
+
+    #[test]
+    fn l3_listens_only_when_it_may() {
+        let (t, rest) = (Instant::now(), Pad::default());
+        let button = |b: XINPUT_GAMEPAD_BUTTON_FLAGS| Pad { buttons: b.0, ..rest };
+        let l3 = button(XINPUT_GAMEPAD_LEFT_THUMB);
+        let mut k = Keys::new(rest);
+        assert!(k.step(l3, t).is_empty());
+        k.step(rest, t);
+        (k.state.mic, k.state.secret) = (true, true);
+        assert!(k.step(l3, t).is_empty());
+        k.step(rest, t);
+        k.state.secret = false;
+        assert_eq!(k.step(l3, t), [Act::Listen]);
+        k.step(rest, t);
+        // The triggers type nothing while it listens, and B cancels without closing.
+        k.state.hearing = Hearing::Listening;
+        assert!(k.step(Pad { triggers: [true, true], ..rest }, t).is_empty());
+        k.step(rest, t);
+        assert_eq!(k.step(button(XINPUT_GAMEPAD_A), t), [Act::Said]);
+        k.state.hearing = Hearing::Writing;
+        assert!(k.step(rest, t).is_empty());
+        assert!(k.step(button(XINPUT_GAMEPAD_A), t).is_empty());
+        k.step(button(XINPUT_GAMEPAD_B), t);
+        assert_eq!(k.step(rest, t), [Act::Hush]);
     }
 
     #[test]
@@ -1040,6 +1489,114 @@ mod tests {
                 let _ = UnhookWindowsHookEx(h);
             }
         }
+    }
+
+    /// Types with a stand-in controller into a window of its own, and stops if another one comes to
+    /// the front: `TV_MODE_TEST_PAD=<file> cargo test -- --ignored types_into`.
+    #[test]
+    #[ignore = "sends input to the desktop"]
+    fn types_into_a_window_and_leaves_passwords_alone() {
+        // A window that is typed into has to turn keys into letters.
+        let rest = |ms: u64| {
+            let (from, mut m) = (Instant::now(), MSG::default());
+            while from.elapsed() < Duration::from_millis(ms) {
+                unsafe {
+                    MsgWaitForMultipleObjects(None, false, 5, QS_ALLINPUT);
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+            }
+        };
+        let path = std::env::var("TV_MODE_TEST_PAD").expect("TV_MODE_TEST_PAD names the stand-in controller");
+        assert!(crate::i18n::force("pt-BR"));
+        sys::init_com();
+        crate::config::remove(suggest::WORDS);
+        let edit = |parent: Option<HWND>, y: i32, style: WINDOW_STYLE, w: i32, h: i32| unsafe {
+            CreateWindowExW(WS_EX_TOPMOST, if parent.is_some() { w!("EDIT") } else { w!("STATIC") }, w!("Keyboard test"), style | WS_VISIBLE, 60, y, w, h, parent, None, None, None).unwrap()
+        };
+        let window = edit(None, 60, WS_POPUP | WS_CAPTION, 640, 200);
+        let plain = edit(Some(window), 10, WS_CHILD | WS_BORDER, 500, 40);
+        let secret = edit(Some(window), 60, WS_CHILD | WS_BORDER | WINDOW_STYLE(ES_PASSWORD as u32), 500, 40);
+        let text = |h: HWND| unsafe {
+            let mut b = [0u16; 200];
+            let n = SendMessageW(h, WM_GETTEXT, Some(WPARAM(200)), Some(LPARAM(b.as_mut_ptr() as isize))).0;
+            String::from_utf16_lossy(&b[..n as usize])
+        };
+        let focus = |h: HWND| unsafe {
+            let _ = SetWindowTextW(h, w!(""));
+            sys::may_take_the_front();
+            let _ = SetForegroundWindow(window);
+            let _ = SetFocus(Some(h));
+            rest(600);
+        };
+        let pad = |buttons: u16, side: Option<usize>, stick: (f32, f32), pull: bool| {
+            assert!(unsafe { GetForegroundWindow() } == window, "another window is in front");
+            let v = |s: usize| if side == Some(s) { stick } else { (0.0, 0.0) };
+            let t = |s: usize| if side == Some(s) && pull { 1 } else { 0 };
+            let new = format!("{path}.new");
+            std::fs::write(&new, format!("{buttons} {} {} {} {} {} {}", t(0), t(1), v(0).0, v(0).1, v(1).0, v(1).1)).unwrap();
+            std::fs::rename(new, &path).unwrap();
+            rest(70);
+        };
+        let tap = |b: XINPUT_GAMEPAD_BUTTON_FLAGS| {
+            pad(b.0, None, (0.0, 0.0), false);
+            pad(0, None, (0.0, 0.0), false);
+        };
+        let write = |word: &str| {
+            for c in word.chars() {
+                let (side, at) = (0..30).map(|i| (i / 15, (i % 5, i % 15 / 5))).find(|(s, at)| key(Layer::Letters, false, *s, *at) == c).unwrap();
+                let grid = || (-10..=10).flat_map(|x| (-10..=10).map(move |y| (x as f32 / 10.0, y as f32 / 10.0)));
+                let stick = grid().find(|s| (0..15).all(|w| aim(*s, (w % 5, w / 5)) == at)).unwrap();
+                pad(0, Some(side), stick, false);
+                pad(0, Some(side), stick, true);
+                pad(0, None, (0.0, 0.0), false);
+            }
+        };
+
+        std::fs::write(&path, "0 0 0 0 0 0 0").unwrap();
+        focus(plain);
+        assert!(unsafe { GetForegroundWindow() } == window, "the test window could not come to the front");
+        CLOSE.store(false, SeqCst);
+        let keyboard = std::thread::spawn(|| {
+            sys::init_com();
+            unsafe { run(Pad::default()) }.map_err(|e| e.to_string())
+        });
+        rest(900);
+        write("voce");
+        assert_eq!(text(plain), "voce");
+        tap(XINPUT_GAMEPAD_DPAD_UP);
+        tap(XINPUT_GAMEPAD_A);
+        assert_eq!(text(plain), "voc\u{ea} ");
+        write(".");
+        assert_eq!(text(plain), "voc\u{ea}.");
+        tap(XINPUT_GAMEPAD_A);
+        write("cen");
+        tap(XINPUT_GAMEPAD_X);
+        assert_eq!(text(plain), "voc\u{ea}. ce");
+
+        focus(secret);
+        write("senha");
+        tap(XINPUT_GAMEPAD_LEFT_THUMB);
+        rest(300);
+        // With no words offered, this only moves the text cursor.
+        tap(XINPUT_GAMEPAD_DPAD_UP);
+        tap(XINPUT_GAMEPAD_A);
+        let typed = text(secret);
+        tap(XINPUT_GAMEPAD_B);
+        let ended = Instant::now();
+        while !keyboard.is_finished() && ended.elapsed() < Duration::from_secs(5) {
+            rest(20);
+        }
+        CLOSE.store(true, SeqCst);
+        keyboard.join().unwrap().unwrap();
+        let kept = crate::config::load::<serde_json::Value>(suggest::WORDS).unwrap().to_string();
+        println!("{typed:?} {kept}");
+        assert!(typed.len() == 6 && typed.contains(' '), "{typed:?}");
+        assert!(kept.contains("voc\u{ea}") && !kept.contains("senha"), "{kept}");
+        crate::config::remove(suggest::WORDS);
+        let _ = unsafe { DestroyWindow(window) };
     }
 
     #[test]

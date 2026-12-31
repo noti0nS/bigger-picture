@@ -1,4 +1,4 @@
-use crate::config::{Config, Ending, KeyboardLook, Sofa, Theme};
+use crate::config::{Config, Ending, KeyboardLook, Model, Sofa, Theme, Typing};
 use crate::engine::{Cmd, Snapshot, short};
 use crate::i18n::{LANGUAGES, SYSTEM, t, tf};
 use crate::room;
@@ -6,7 +6,8 @@ use crate::steam::{self, Layout, Part};
 use crate::sys::Screen;
 use crate::theme::*;
 use crate::update::{self, Update};
-use rune::{Cx, El, ScrollSpec, col, el, row, text};
+use crate::voice::Status;
+use rune::{Color, Cx, El, LineCap, ScrollSpec, Shape, TextStyle, canvas, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, Select, SelectAppearance, Slider};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -21,12 +22,54 @@ pub struct App {
     pub open_menu: Option<&'static str>,
     pub help: bool,
     pub settings: bool,
-    /// The settings for playing away from the desk.
-    pub sofa: bool,
+    /// The part of the settings that shows.
+    pub section: Section,
+    /// The learned words were just erased.
+    pub erased: bool,
     pub games: crate::games_page::Page,
     pub shortcuts: crate::shortcut_page::Page,
     pub later: Option<Arc<dyn Fn(Change) + Send + Sync>>,
     pub layout_step: LayoutStep,
+}
+
+/// The parts of the settings, in the order they are listed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    BigPicture,
+    Sound,
+    Playing,
+    Controller,
+    Keyboard,
+    App,
+}
+
+impl Section {
+    const ALL: [Self; 6] = [Self::BigPicture, Self::Sound, Self::Playing, Self::Controller, Self::Keyboard, Self::App];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::BigPicture => "Big Picture",
+            Self::Sound => t("Sound"),
+            Self::Playing => t("In the game"),
+            Self::Controller => t("Controller"),
+            Self::Keyboard => t("Keyboard"),
+            Self::App => t("App"),
+        }
+    }
+
+    /// Drawn in a space of 18 by 18.
+    fn icon(self, c: Color) -> Shape {
+        let line = |paths: &[&str]| paths.iter().fold(Shape::new(), |d, p| d.stroke_svg(p, 1.6, LineCap::Round, c));
+        match self {
+            Self::BigPicture => line(&["M3 3.5H15A1 1 0 0 1 16 4.5V11.5A1 1 0 0 1 15 12.5H3A1 1 0 0 1 2 11.5V4.5A1 1 0 0 1 3 3.5Z", "M6 15.5H12"]),
+            Self::Sound => line(&["M2.5 7V11H5L9 14.5V3.5L5 7Z", "M11.8 6.5A3.6 3.6 0 0 1 11.8 11.5", "M13.8 4.3A6.6 6.6 0 0 1 13.8 13.7"]),
+            Self::Playing => line(&["M5.5 3.5L14 9L5.5 14.5Z"]),
+            Self::Controller => line(&["M5.5 5H12.5A4 4 0 0 1 16.4 8.2L16.9 11.6A1.9 1.9 0 0 1 13.6 13L12 11.3H6L4.4 13A1.9 1.9 0 0 1 1.1 11.6L1.6 8.2A4 4 0 0 1 5.5 5Z", "M6 7V9.2", "M4.9 8.1H7.1", "M12 8.1H12.1"]),
+            Self::Keyboard => line(&["M3 4.5H15A1.2 1.2 0 0 1 16.2 5.7V12.3A1.2 1.2 0 0 1 15 13.5H3A1.2 1.2 0 0 1 1.8 12.3V5.7A1.2 1.2 0 0 1 3 4.5Z", "M4.8 7.5H4.9", "M7.6 7.5H7.7", "M10.4 7.5H10.5", "M13.1 7.5H13.2", "M6 10.6H12"]),
+            Self::App => line(&["M3 5.5H9", "M13 5.5H15", "M11 3.5V7.5", "M3 12.5H5", "M9 12.5H15", "M7 10.5V14.5"]),
+        }
+    }
 }
 
 /// Installing the controller layout closes Steam, so it is asked for twice.
@@ -41,7 +84,7 @@ pub enum LayoutStep {
 
 impl App {
     pub fn new() -> Self {
-        Self { cfg: Config::default(), snap: Snapshot::default(), send: None, open_menu: None, help: false, settings: false, sofa: false, games: Default::default(), shortcuts: Default::default(), later: None, layout_step: LayoutStep::Idle }
+        Self { cfg: Config::default(), snap: Snapshot::default(), send: None, open_menu: None, help: false, settings: false, section: Section::BigPicture, erased: false, games: Default::default(), shortcuts: Default::default(), later: None, layout_step: LayoutStep::Idle }
     }
     pub fn tell(&self, c: Cmd) {
         if let Some(s) = &self.send {
@@ -83,16 +126,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         // Its list scrolls by itself, so the game chosen in it stays beside it.
         let page = col().w_full().max_w(room::SIZE.0).h_full().px(48.0).pb(36.0).child(crate::games_page::view(s, k, &mut layer));
         col().w_full().h_full().fill(*CANVAS).pt(36.0).items_center().child(page)
+    } else if s.settings && !s.help && !s.shortcuts.open {
+        // The list of sections stays while the one chosen scrolls.
+        let page = col().w_full().max_w(room::SIZE.0).h_full().px(48.0).child(settings(s, k, &mut layer));
+        col().w_full().h_full().fill(*CANVAS).pt(36.0).items_center().child(page)
     } else {
         let page = |width: f32| col().w_full().max_w(width).px(48.0).pb(36.0);
         let (key, page) = if s.help {
             ("help-page", page(860.0).child(crate::help::view(k)))
-        } else if s.shortcuts.open {
-            (s.shortcuts.key(), page(860.0).child(crate::shortcut_page::view(s, k)))
-        } else if s.sofa {
-            ("sofa-page", page(room::SIZE.0).child(sofa(s, k)))
         } else {
-            ("settings-page", page(room::SIZE.0).child(settings(s, k, &mut layer)))
+            (s.shortcuts.key(), page(860.0).child(crate::shortcut_page::view(s, k)))
         };
         col().w_full().h_full().fill(*CANVAS).child(
             col()
@@ -125,70 +168,143 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 // ---------- Settings ----------
 
 fn settings(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let shortcuts = if s.snap.shortcuts_taken { t("Another program is using one of these shortcuts: Ctrl Alt F5, F6, F7 or F8.").into() } else { shortcut_note(s) };
-    let opens = group(t("When Big Picture opens"))
-        .child(setting(t("Move it to the TV by itself"), t("Off, it moves only when you ask."), toggle(s.cfg.watch, t("Move it to the TV by itself"), |a| a.change(|c| c.watch = !c.watch))))
-        .child(setting(t("Make the TV the main screen"), t("Games usually open on the main screen."), toggle(s.cfg.make_main, t("Make the TV the main screen"), |a| a.change(|c| c.make_main = !c.make_main))))
-        .child(setting(
-            t("On the sofa"),
-            t("The Xbox button, a TV that is off, games, and what happens by itself."),
-            Button::new(t("Set up")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).help(t("Set up what happens on the sofa")).on_press(|a: &mut App| a.sofa = true).build(k).key("sofa-open"),
-        ));
-    let mut closes = group(t("When Big Picture closes"))
-        .child(setting(t("Put everything back"), t("The screens and the sound."), toggle(s.cfg.restore, t("Put everything back"), |a| a.change(|c| c.restore = !c.restore))));
-    if s.cfg.restore {
-        closes = closes.child(setting(t("Main screen"), "", after_main(s, k, layer))).child(setting(t("Sound"), "", after_sound(s, k, layer)));
+    let mut list = col().w(190.0).pt(18.0).gap(4.0).child(
+        row()
+            .key("settings-back")
+            .role("button")
+            .label(t("Back"))
+            .focusable(true)
+            .hit()
+            .h(36.0)
+            .px(12.0)
+            .mb(10.0)
+            .gap(10.0)
+            .radius(10.0)
+            .center_y()
+            .hover(INK.alpha(0.07))
+            .on_press(|a: &mut App| a.settings = false)
+            .child(canvas(Shape::new().stroke_svg("M14.5 9H3.5M8 4.5L3.5 9L8 13.5", 1.6, LineCap::Round, *INK_2)).w(18.0).h(18.0))
+            .child(text(t("Back")).font(label()).color(*INK_2)),
+    );
+    for part in Section::ALL {
+        let on = part == s.section;
+        let ink = if on { *CANVAS } else { *INK };
+        let mut item = row()
+            .key(format!("section-{part:?}"))
+            .role("tab")
+            .label(part.name())
+            .checked(on)
+            .focusable(true)
+            .hit()
+            .w_full()
+            .h(44.0)
+            .px(12.0)
+            .gap(12.0)
+            .radius(10.0)
+            .center_y()
+            .on_press(move |a: &mut App| (a.section, a.open_menu, a.erased) = (part, None, false))
+            .child(canvas(part.icon(ink)).w(18.0).h(18.0))
+            .child(text(part.name()).w(0.0).grow(1.0).font(TextStyle::new(15.0, 500.0).lh(20.0)).color(ink).max_lines(1));
+        item = if on { item.fill(*INK) } else { item.hover(INK.alpha(0.07)) };
+        // Something in there wants to be looked at.
+        if !on && wants_a_look(s, part) {
+            item = item.child(el().w(8.0).h(8.0).radius(4.0).fill(*WARN));
+        }
+        list = list.child(item);
     }
-    let sound = group(t("Sound"))
-        .child(setting(t("TV"), "", output(s, k, layer, "tv-output", t("TV sound"), &s.cfg.tv_audio, |c, v| c.tv_audio = v)))
-        .child(setting(t("Headset"), "", output(s, k, layer, "headset-output", t("Headset sound"), &s.cfg.headset_audio, |c, v| c.headset_audio = v)));
-    let theme = SegmentedControl::new(&[t("System"), t("Light"), t("Dark")], Theme::ALL.iter().position(|t| *t == s.cfg.theme))
-        .label(t("Theme"))
-        .fit()
-        .on_pick(|a: &mut App, i, _| a.change(|c| c.theme = Theme::ALL[i]))
-        .build(k)
-        .key("theme");
-    let app = group("Bigger Picture")
-        .child(setting(t("Language"), "", language(s, k, layer)))
-        .child(setting(t("Theme"), t("System follows Windows."), theme))
-        .child(setting(t("Start with Windows"), t("Opens quietly beside the clock."), toggle(s.snap.starts_with_windows, t("Start with Windows"), |a| {
-            let on = !a.snap.starts_with_windows;
-            a.snap.starts_with_windows = on;
-            a.tell(Cmd::StartWithWindows(on));
-        })))
-        .child(setting(t("Update by itself"), t("While Big Picture is closed. Bigger Picture closes for a moment and opens again."), toggle(s.cfg.auto_update, t("Update by itself"), |a| a.change(|c| c.auto_update = !c.auto_update))))
-        .child(update_setting(s, k));
-    let controller = group(t("Controller"))
-        .child(layout_setting(s, k))
-        .child(setting(t("Your shortcuts"), &shortcuts, Button::new(t("Set up")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(crate::shortcut_page::show).build(k).key("shortcuts-open")))
-        .child(keyboard_setting(s, k));
-    let half = || col().w(0.0).grow(1.0).gap(24.0);
-    col()
-        .key("settings")
-        .w_full()
-        .pt(12.0)
-        .gap(20.0)
-        .child(
-            row().w_full().center_y().justify_between().child(text(t("Settings")).font(headline()).color(*INK)).child(
-                Button::new(t("Back")).variant(ButtonVariant::Contrast).control_size(ControlSize::Large).on_press(|a: &mut App| a.settings = false).build(k).key("settings-back"),
-            ),
-        )
-        .child(row().w_full().gap(56.0).items_start().child(half().child(opens).child(closes).child(sound)).child(half().child(app).child(controller)))
+    let part = match s.section {
+        Section::BigPicture => big_picture(s, k, layer),
+        Section::Sound => sound(s, k, layer),
+        Section::Playing => playing(s),
+        Section::Controller => controller(s, k),
+        Section::Keyboard => keyboard(s, k),
+        Section::App => app(s, k, layer),
+    };
+    let page = col()
+        .key(format!("settings-{:?}", s.section))
+        .w(0.0)
+        .grow(1.0)
+        .h_full()
+        .scroll(ScrollSpec::default())
+        .clip_fade(0.0, 0.0, 0.0, 24.0)
+        .child(col().w_full().pt(16.0).pb(36.0).pr(8.0).gap(22.0).child(text(s.section.name()).font(headline()).color(*INK)).children(part));
+    row().key("settings").w_full().h_full().gap(40.0).items_start().child(list).child(page)
 }
 
-/// What Bigger Picture does by itself while nobody is at the desk.
-fn sofa(s: &App, k: &Kit) -> El {
+/// A dot in the list, so a problem shows from any of the sections.
+fn wants_a_look(s: &App, part: Section) -> bool {
+    match part {
+        Section::Controller => s.snap.shortcuts_taken || !matches!(s.snap.layout, Layout::Unknown) && !s.snap.layout.ready(),
+        Section::Keyboard => s.cfg.typing.voice && matches!(s.snap.voice, Status::Failed(_)),
+        Section::App => matches!(s.snap.update, Update::New(_) | Update::Failed(..)),
+        _ => false,
+    }
+}
+
+/// A name and a card with its settings, a line between one and the next.
+fn group(name: &str, dot: Option<Color>, all: Vec<El>) -> El {
+    let mut head = row().px(4.0).gap(8.0).center_y();
+    if let Some(c) = dot {
+        head = head.child(el().w(10.0).h(10.0).radius(5.0).fill(c));
+    }
+    let mut card = col().w_full().px(20.0).py(4.0).radius(14.0).fill(*PANEL).border(1.0, line());
+    for (i, one) in all.into_iter().enumerate() {
+        if i > 0 {
+            card = card.child(el().w_full().h(1.0).fill(line()));
+        }
+        card = card.child(one);
+    }
+    col().w_full().gap(8.0).child(head.child(text(name.to_string()).font(TextStyle::new(15.0, 600.0).lh(22.0)).color(*INK_2))).child(card)
+}
+
+/// One of the things Bigger Picture does by itself.
+fn by_itself(name: &str, note: &str, on: bool, f: fn(&mut Sofa) -> &mut bool) -> El {
+    setting(name, note, toggle(on, name, move |a| a.change(|c| {
+        let v = f(&mut c.sofa);
+        *v = !*v;
+    })))
+}
+
+fn big_picture(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let c = &s.cfg.sofa;
-    let line = |name: &str, note: &str, on: bool, f: fn(&mut Sofa) -> &mut bool| {
-        setting(name, note, toggle(on, name, move |a| a.change(|c| {
-            let v = f(&mut c.sofa);
-            *v = !*v;
-        })))
-    };
-    let starting = group(t("Starting"))
-        .child(line(t("Hold Xbox to start"), t("With Big Picture closed, hold it for a second."), c.hold_start, |c| &mut c.hold_start))
-        .child(line(t("Wait for the TV"), t("Big Picture moves when the TV answers, for up to 2 minutes."), c.wait_tv, |c| &mut c.wait_tv))
-        .child(line(t("Cover the screens while they change"), t("Shows what is opening, and hides the blinking."), c.cover, |c| &mut c.cover));
+    let opens = vec![
+        setting(t("Move it to the TV by itself"), t("Off, it moves only when you ask."), toggle(s.cfg.watch, t("Move it to the TV by itself"), |a| a.change(|c| c.watch = !c.watch))),
+        setting(t("Make the TV the main screen"), t("Games usually open on the main screen."), toggle(s.cfg.make_main, t("Make the TV the main screen"), |a| a.change(|c| c.make_main = !c.make_main))),
+        by_itself(t("Wait for the TV"), t("Big Picture moves when the TV answers, for up to 2 minutes."), c.wait_tv, |c| &mut c.wait_tv),
+        by_itself(t("Cover the screens while they change"), t("Shows what is opening, and hides the blinking."), c.cover, |c| &mut c.cover),
+    ];
+    let mut closes = vec![setting(t("Put everything back"), t("The screens and the sound."), toggle(s.cfg.restore, t("Put everything back"), |a| a.change(|c| c.restore = !c.restore)))];
+    if s.cfg.restore {
+        closes.push(setting(t("Main screen"), "", after_main(s, k, layer)));
+        closes.push(setting(t("Sound"), "", after_sound(s, k, layer)));
+    }
+    vec![group(t("When Big Picture opens"), None, opens), group(t("When Big Picture closes"), None, closes)]
+}
+
+fn sound(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let outputs = vec![
+        setting(t("TV"), "", output(s, k, layer, "tv-output", t("TV sound"), &s.cfg.tv_audio, |c, v| c.tv_audio = v)),
+        setting(t("Headset"), "", output(s, k, layer, "headset-output", t("Headset sound"), &s.cfg.headset_audio, |c, v| c.headset_audio = v)),
+    ];
+    let follow = by_itself(t("Sound follows the headset"), t("Turn it on and the sound goes there. Turn it off and it goes to the TV."), s.cfg.sofa.follow_headset, |c| &mut c.follow_headset);
+    vec![group(t("Outputs"), Some(*SOUND), outputs), group(t("While you play"), None, vec![follow])]
+}
+
+fn playing(s: &App) -> Vec<El> {
+    let c = &s.cfg.sofa;
+    let picture = vec![
+        by_itself(t("Bring games to the TV"), t("When one opens on another screen, or behind Big Picture."), c.bring_games, |c| &mut c.bring_games),
+        by_itself(t("Come back if the TV blinks"), t("When it reconnects, Big Picture and the game go back to it."), c.come_back, |c| &mut c.come_back),
+    ];
+    let notices = vec![
+        by_itself(t("Controller battery"), t("A notice on the TV when it is low."), c.battery, |c| &mut c.battery),
+        by_itself(t("Say what went wrong on the TV"), t("Not only in this window."), c.say_problems, |c| &mut c.say_problems),
+    ];
+    vec![group(t("Picture"), Some(*PICTURE), picture), group(t("Notices on the TV"), None, notices)]
+}
+
+fn controller(s: &App, k: &Kit) -> Vec<El> {
+    let c = &s.cfg.sofa;
     let own_b = s.cfg.shortcuts.iter().find(|s| s.button == crate::shortcuts::Button::B);
     let note = match (own_b, c.ending) {
         (Some(b), _) => tf("Xbox + B is your own shortcut, {name}. Remove it to have the menu there.", &[("name", b.shown())]),
@@ -203,52 +319,97 @@ fn sofa(s: &App, k: &Kit) -> El {
         .on_pick(|a: &mut App, i, _| a.change(|c| c.sofa.ending = Ending::ALL[i]))
         .build(k)
         .key("ending");
-    let ending = group(t("The menu")).child(
-        col()
-            .w_full()
-            .py(8.0)
-            .gap(10.0)
-            .child(
-                col()
-                    .w_full()
-                    .gap(2.0)
-                    .child(text("Xbox + B").font(label()).color(*INK))
-                    .child(text(note).key("ending-note").w_full().wrap().font(small()).color(if own_b.is_some() { *WARN } else { *INK_3 })),
-            )
-            .child(row().child(ways)),
-    );
-    let playing = group(t("While you play"))
-        .child(line(t("Bring games to the TV"), t("When one opens on another screen, or behind Big Picture."), c.bring_games, |c| &mut c.bring_games))
-        .child(line(t("Come back if the TV blinks"), t("When it reconnects, Big Picture and the game go back to it."), c.come_back, |c| &mut c.come_back))
-        .child(line(t("Sound follows the headset"), t("Turn it on and the sound goes there. Turn it off and it goes to the TV."), c.follow_headset, |c| &mut c.follow_headset))
-        .child(line(t("Controller battery"), t("A notice on the TV when it is low."), c.battery, |c| &mut c.battery))
-        .child(line(t("Say what went wrong on the TV"), t("Not only in this window."), c.say_problems, |c| &mut c.say_problems));
-    let half = || col().w(0.0).grow(1.0).gap(24.0);
-    col()
-        .key("sofa")
+    let ending = col()
         .w_full()
-        .pt(12.0)
-        .gap(20.0)
+        .py(12.0)
+        .gap(10.0)
         .child(
-            row()
+            col()
                 .w_full()
-                .gap(24.0)
-                .center_y()
-                .child(
-                    col()
-                        .w(0.0)
-                        .grow(1.0)
-                        .gap(4.0)
-                        .child(text(t("On the sofa")).font(headline()).color(*INK))
-                        .child(text(t("What Bigger Picture does by itself, so you can leave the mouse at the desk.")).w_full().wrap().font(body()).color(*INK_2)),
-                )
-                .child(Button::new(t("Back")).variant(ButtonVariant::Contrast).control_size(ControlSize::Large).on_press(|a: &mut App| a.sofa = false).build(k).key("sofa-back")),
+                .gap(2.0)
+                .child(text("Xbox + B").font(label()).color(*INK))
+                .child(text(note).key("ending-note").w_full().wrap().font(small()).color(if own_b.is_some() { *WARN } else { *INK_3 })),
         )
-        .child(row().w_full().gap(56.0).items_start().child(half().child(starting).child(ending)).child(half().child(playing)))
+        .child(row().child(ways));
+    let taken = s.snap.shortcuts_taken;
+    let note = if taken { t("Another program is using one of these shortcuts: Ctrl Alt F5, F6, F7 or F8.").into() } else { shortcut_note(s) };
+    let open = Button::new(t("Set up")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(crate::shortcut_page::show).build(k).key("shortcuts-open");
+    let xbox = vec![
+        by_itself(t("Hold Xbox to start"), t("With Big Picture closed, hold it for a second."), c.hold_start, |c| &mut c.hold_start),
+        ending,
+        noted(t("Your shortcuts"), &note, taken, open),
+    ];
+    vec![group(t("Xbox button"), None, xbox), group("Steam", None, vec![layout_setting(s, k)])]
 }
 
-fn group(name: &str) -> El {
-    col().w_full().child(text(name.to_string()).font(group_name()).color(*INK))
+fn keyboard(s: &App, k: &Kit) -> Vec<El> {
+    let c = s.cfg.typing;
+    let line = |name: &str, on: bool, f: fn(&mut Typing) -> &mut bool| {
+        toggle(on, name, move |a| a.change(|c| {
+            let v = f(&mut c.typing);
+            *v = !*v;
+        }))
+    };
+    let erase = Button::new(t("Erase words"))
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Large)
+        .help(t("Forget every word learned"))
+        .on_press(|a: &mut App| {
+            crate::suggest::forget();
+            a.erased = true;
+        })
+        .build(k)
+        .key("words-erase");
+    let mut words = vec![setting(t("Suggest words"), t("Above the keys. D-pad up chooses one."), line(t("Suggest words"), c.suggest, |c| &mut c.suggest))];
+    if c.suggest {
+        let learn = row().gap(16.0).center_y().child(erase).child(line(t("Learn from what I type"), c.learn, |c| &mut c.learn));
+        let note = if s.erased { t("The words learned were erased.") } else { t("The words stay on this PC. Password fields are left out.") };
+        words.push(setting(t("Learn from what I type"), note, learn));
+    }
+
+    let again = || Button::new(t("Try again")).variant(ButtonVariant::Outline).control_size(ControlSize::Large).on_press(|a: &mut App| a.tell(Cmd::GetVoice)).build(k).key("voice-again");
+    let speak = line(t("Dictate with L3"), c.voice, |c| &mut c.voice);
+    let (note, warn, control) = match &s.snap.voice {
+        _ if !c.voice => (t("Say it, and it is written down on this PC, without sending your voice anywhere. Turning it on downloads the voice model.").to_string(), false, speak),
+        Status::Getting(percent) => (tf("Downloading the voice model: {percent}%", &[("percent", &percent.to_string())]), false, speak),
+        Status::Failed(why) => (why.clone(), true, row().gap(16.0).center_y().child(again()).child(speak)),
+        Status::Missing => (t("Downloading the voice model").to_string(), false, speak),
+        Status::Ready => (t("Ready. Press L3 on the keyboard and speak.").to_string(), false, speak),
+    };
+    let mut voice = vec![noted(t("Dictate with L3"), &note, warn, control)];
+    if c.voice {
+        let model = SegmentedControl::new(&[t("Fast"), t("Precise")], Some(usize::from(c.voice_model == Model::Precise)))
+            .label(t("Voice model"))
+            .fit()
+            .on_pick(|a: &mut App, i, _| a.change(|c| c.typing.voice_model = if i == 0 { Model::Light } else { Model::Precise }))
+            .build(k)
+            .key("voice-model");
+        voice.push(setting(t("Voice model"), t("Fast is a 60 MB download. Precise is 190 MB, understands more and takes longer."), model));
+    }
+    vec![group(t("Suggestions"), None, words), group(t("Voice"), None, voice), group(t("Appearance"), None, keyboard_look(s, k))]
+}
+
+fn app(s: &App, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let theme = SegmentedControl::new(&[t("System"), t("Light"), t("Dark")], Theme::ALL.iter().position(|t| *t == s.cfg.theme))
+        .label(t("Theme"))
+        .fit()
+        .on_pick(|a: &mut App, i, _| a.change(|c| c.theme = Theme::ALL[i]))
+        .build(k)
+        .key("theme");
+    let general = vec![
+        setting(t("Language"), "", language(s, k, layer)),
+        setting(t("Theme"), t("System follows Windows."), theme),
+        setting(t("Start with Windows"), t("Opens quietly beside the clock."), toggle(s.snap.starts_with_windows, t("Start with Windows"), |a| {
+            let on = !a.snap.starts_with_windows;
+            a.snap.starts_with_windows = on;
+            a.tell(Cmd::StartWithWindows(on));
+        })),
+    ];
+    let updates = vec![
+        setting(t("Update by itself"), t("While Big Picture is closed. Bigger Picture closes for a moment and opens again."), toggle(s.cfg.auto_update, t("Update by itself"), |a| a.change(|c| c.auto_update = !c.auto_update))),
+        update_setting(s, k),
+    ];
+    vec![group(t("General"), None, general), group(t("Updates"), None, updates)]
 }
 
 fn layout_setting(s: &App, k: &Kit) -> El {
@@ -345,7 +506,7 @@ fn update_setting(s: &App, k: &Kit) -> El {
     row().key("update").w_full().min_h(56.0).py(8.0).gap(20.0).center_y().child(words).child(control)
 }
 
-fn keyboard_setting(s: &App, k: &Kit) -> El {
+fn keyboard_look(s: &App, k: &Kit) -> Vec<El> {
     let look = s.cfg.keyboard;
     let (lo, hi) = (*KeyboardLook::OPACITY.start() as f32, *KeyboardLook::OPACITY.end() as f32);
     let opacity = Slider::new("keyboard-opacity", look.opacity as f32)
@@ -365,27 +526,22 @@ fn keyboard_setting(s: &App, k: &Kit) -> El {
             }
         })
         .build(k);
-    let moved = look.place.is_some() || (look.size - 1.0).abs() > 0.01;
-    let mut control = row().gap(14.0).center_y();
-    if moved {
-        control = control.child(
-            Button::new(t("Put back"))
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Large)
-                .on_press(|a: &mut App| a.change(|c| c.keyboard = KeyboardLook { opacity: c.keyboard.opacity, ..KeyboardLook::default() }))
-                .build(k)
-                .key("keyboard-reset"),
-        );
-    }
     let amount = text(format!("{}%", look.opacity)).key("keyboard-opacity-value").w(44.0).font(mono()).color(*INK_2);
-    control = control.child(row().w(170.0).child(opacity)).child(amount);
-    col()
-        .w_full()
-        .py(8.0)
-        .gap(2.0)
-        .child(text(t("Controller keyboard opacity")).font(label()).color(*INK))
-        .child(text(t("How much it hides what is behind it. Press R3 on it to move it or change its size.")).w_full().wrap().font(small()).color(*INK_3))
-        .child(control)
+    let moved = look.place.is_some() || (look.size - 1.0).abs() > 0.01;
+    let back = if moved {
+        Button::new(t("Put back"))
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Large)
+            .on_press(|a: &mut App| a.change(|c| c.keyboard = KeyboardLook { opacity: c.keyboard.opacity, ..KeyboardLook::default() }))
+            .build(k)
+            .key("keyboard-reset")
+    } else {
+        el()
+    };
+    vec![
+        setting(t("Keyboard opacity"), t("How much it hides what is behind it."), row().gap(14.0).center_y().child(row().w(170.0).child(opacity)).child(amount)),
+        setting(t("Size and position"), t("Press R3 on the keyboard to move it or change its size."), back),
+    ]
 }
 
 fn ready_mark() -> El {
@@ -412,9 +568,14 @@ fn shortcut_note(s: &App) -> String {
 }
 
 pub fn setting(name: &str, note: &str, control: El) -> El {
+    noted(name, note, false, control)
+}
+
+/// The same, with a note that may be about something wrong.
+fn noted(name: &str, note: &str, warn: bool, control: El) -> El {
     let mut words = col().w(0.0).grow(1.0).gap(2.0).child(text(name).w_full().wrap().font(label()).color(*INK));
     if !note.is_empty() {
-        words = words.child(text(note).w_full().wrap().font(small()).color(*INK_3));
+        words = words.child(text(note.to_string()).key("note").w_full().wrap().font(small()).color(if warn { *WARN } else { *INK_3 }));
     }
     row().w_full().min_h(56.0).py(8.0).gap(20.0).center_y().child(words).child(control)
 }
@@ -546,6 +707,10 @@ fn example(a: &mut App) {
     };
 }
 
+fn at(a: &mut App, part: Section) {
+    (a.settings, a.section) = (true, part);
+}
+
 pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("waiting", example),
     ("playing", |a| {
@@ -607,17 +772,55 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
         example(a);
         a.games.open = true;
     }),
-    ("sofa", |a| {
+    ("settings-sound", |a| {
         example(a);
-        (a.settings, a.sofa) = (true, true);
+        at(a, Section::Sound);
     }),
-    ("sofa-own-b", |a| {
+    ("settings-playing", |a| {
         example(a);
-        (a.settings, a.sofa) = (true, true);
+        at(a, Section::Playing);
+    }),
+    ("settings-controller", |a| {
+        example(a);
+        at(a, Section::Controller);
+    }),
+    ("settings-own-b", |a| {
+        example(a);
         crate::shortcut_page::example(a);
         a.shortcuts.open = false;
-        a.cfg.sofa.battery = false;
+        at(a, Section::Controller);
         a.cfg.sofa.ending = Ending::Desk;
+    }),
+    ("settings-taken", |a| {
+        example(a);
+        at(a, Section::Controller);
+        a.snap.shortcuts_taken = true;
+    }),
+    ("settings-keyboard", |a| {
+        example(a);
+        at(a, Section::Keyboard);
+    }),
+    ("settings-voice", |a| {
+        example(a);
+        at(a, Section::Keyboard);
+        a.cfg.typing.voice = true;
+        a.snap.voice = Status::Ready;
+    }),
+    ("settings-voice-getting", |a| {
+        example(a);
+        at(a, Section::Keyboard);
+        a.cfg.typing.voice = true;
+        a.snap.voice = Status::Getting(42);
+    }),
+    ("settings-voice-failed", |a| {
+        example(a);
+        at(a, Section::Keyboard);
+        a.cfg.typing.voice = true;
+        a.snap.voice = Status::Failed("The download failed: the server name could not be resolved".into());
+    }),
+    ("settings-app", |a| {
+        example(a);
+        at(a, Section::App);
     }),
     ("no-tv", |a| {
         example(a);
@@ -645,7 +848,7 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("language-menu", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::App);
         a.open_menu = Some("language");
     }),
     ("help", |a| {
@@ -671,33 +874,33 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     }),
     ("layout-off", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::Controller);
         a.snap.layout = Layout::Found([Part::Off; 3], Vec::new());
     }),
     ("layout-own", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::Controller);
         a.snap.layout = Layout::Found([Part::Ready; 3], vec!["Xbox Series X Controller".into()]);
     }),
     ("layout-confirm", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::Controller);
         a.snap.layout = Layout::Found([Part::Ready, Part::Missing, Part::Ready], Vec::new());
         a.layout_step = LayoutStep::Confirm;
     }),
     ("update-new", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::App);
         a.snap.update = Update::New(update::Release::example("0.3.0"));
     }),
     ("update-failed", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::App);
         a.snap.update = Update::Failed("Could not reach GitHub: the server name could not be resolved".into(), None);
     }),
     ("keyboard-moved", |a| {
         example(a);
-        a.settings = true;
+        at(a, Section::Keyboard);
         a.cfg.keyboard = KeyboardLook { opacity: 70, size: 1.3, place: Some((0.5, 0.3)) };
     }),
     ("menu", |a| {

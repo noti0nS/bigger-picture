@@ -149,6 +149,7 @@ pub struct Config {
     #[serde(deserialize_with = "readable")]
     pub shortcuts: Vec<Shortcut>,
     pub keyboard: KeyboardLook,
+    pub typing: Typing,
     /// Install a newer release by itself, while Big Picture is closed.
     pub auto_update: bool,
     pub theme: Theme,
@@ -162,6 +163,37 @@ pub struct Config {
 impl Config {
     pub fn game(&self, app: u32) -> Option<&GameSetup> {
         self.games.iter().find(|g| g.app == app)
+    }
+}
+
+/// Which voice model writes down what is said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Model {
+    #[default]
+    Light,
+    Precise,
+}
+
+/// How the controller keyboard helps with the typing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Typing {
+    /// Words are offered above the keys.
+    pub suggest: bool,
+    /// The words typed on it are counted, to be offered first.
+    pub learn: bool,
+    /// A press of the left stick listens.
+    pub voice: bool,
+    pub voice_model: Model,
+}
+
+impl Typing {
+    pub const USUAL: Self = Self { suggest: true, learn: true, voice: false, voice_model: Model::Light };
+}
+
+impl Default for Typing {
+    fn default() -> Self {
+        Self::USUAL
     }
 }
 
@@ -216,6 +248,7 @@ impl Default for Config {
             headset_audio: String::new(),
             shortcuts: Vec::new(),
             keyboard: KeyboardLook::default(),
+            typing: Typing::default(),
             auto_update: true,
             theme: Theme::System,
             language: String::new(),

@@ -5,6 +5,7 @@ mod config;
 mod cover;
 mod dualsense;
 mod engine;
+mod field;
 mod games;
 mod games_page;
 mod help;
@@ -18,10 +19,12 @@ mod room;
 mod shortcut_page;
 mod shortcuts;
 mod steam;
+mod suggest;
 mod sys;
 mod theme;
 mod ui;
 mod update;
+mod voice;
 
 use engine::{Cmd, Out};
 use rune::{AppSpec, CloseResponse, Titlebar, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
@@ -278,6 +281,7 @@ fn overlay_picture(name: &str, path: &str) -> Result<(), String> {
         "note-picture" => tell(Icon::Picture, t("The game is on the TV now"), &tf("It had opened on {screen}", &[("screen", "VG259Q5A")])),
         "note-no-picture" => tell(Icon::NoPicture, t("The TV is not answering yet"), t("Big Picture moves there by itself when it does")),
         "note-battery" => tell(Icon::Battery, t("Controller battery is low"), t("Charge it, or change the batteries")),
+        k if k == "keyboard" || k.starts_with("keyboard-") => keyboard::picture(k, path),
         _ => return Err(format!("There is no overlay called {name:?}.")),
     };
     made.map_err(|e| e.to_string())

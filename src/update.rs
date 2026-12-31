@@ -89,10 +89,20 @@ pub fn fetch(r: &Release) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| tf("Could not make {folder}: {error}", &[("folder", &dir.display().to_string()), ("error", &e.to_string())]))?;
     let file = dir.join(ZIP);
     std::fs::write(&file, &zip).map_err(|e| tf("Could not save the download: {error}", &[("error", &e.to_string())]))?;
+    unpack(&file, &dir)?;
+    let pkg = dir.join(ZIP.trim_end_matches(".zip"));
+    if !pkg.join("Install.ps1").exists() || !pkg.join("TV Mode.exe").exists() {
+        return Err(t("The download is not a Bigger Picture package.").into());
+    }
+    Ok(pkg)
+}
+
+/// Unpacks a zip into a folder, with what Windows has for it.
+pub fn unpack(zip: &Path, dir: &Path) -> Result<(), String> {
     let command = format!(
         "try {{ Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('{}', '{}') }} catch {{ [Console]::Out.Write($_.Exception.Message); exit 1 }}",
-        quote(&file),
-        quote(&dir)
+        quote(zip),
+        quote(dir)
     );
     let out = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &command])
@@ -104,11 +114,7 @@ pub fn fetch(r: &Release) -> Result<PathBuf, String> {
     if !out.status.success() {
         return Err(tf("Could not unpack the download: {error}", &[("error", String::from_utf8_lossy(&out.stdout).trim())]));
     }
-    let pkg = dir.join(ZIP.trim_end_matches(".zip"));
-    if !pkg.join("Install.ps1").exists() || !pkg.join("TV Mode.exe").exists() {
-        return Err(t("The download is not a Bigger Picture package.").into());
-    }
-    Ok(pkg)
+    Ok(())
 }
 
 /// Starts the installer, which waits for this copy to quit, replaces it and opens the new one.
@@ -146,7 +152,7 @@ fn quote(p: &Path) -> String {
     p.display().to_string().replace('\'', "''")
 }
 
-fn sha256(data: &[u8]) -> Result<String, String> {
+pub fn sha256(data: &[u8]) -> Result<String, String> {
     let mut out = [0u8; 32];
     let st = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
     if st.is_err() {
@@ -174,6 +180,11 @@ fn open(h: *mut core::ffi::c_void) -> Result<H, String> {
 /// A GET through Windows' own HTTP stack, so the system proxy and certificates apply.
 /// Redirects, such as GitHub's to its download servers, are followed.
 fn get(url: &str) -> Result<Vec<u8>, String> {
+    get_telling(url, |_| {})
+}
+
+/// The same. `tell` hears how many bytes have arrived.
+pub fn get_telling(url: &str, mut tell: impl FnMut(usize)) -> Result<Vec<u8>, String> {
     let wide: Vec<u16> = url.encode_utf16().collect();
     let mut c = URL_COMPONENTS {
         dwStructSize: size_of::<URL_COMPONENTS>() as u32,
@@ -223,6 +234,7 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
                 break;
             }
             body.extend_from_slice(&buf[..read as usize]);
+            tell(body.len());
         }
         Ok(body)
     }

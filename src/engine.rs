@@ -7,7 +7,7 @@ use crate::shortcuts::{self, Action, Button, Task};
 use crate::steam;
 use crate::sys::{self, Screen};
 use crate::update::{self, Release, Update};
-use crate::{battery, cover, keyboard, menu, mixer, overlay};
+use crate::{battery, cover, keyboard, menu, mixer, overlay, voice};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -52,6 +52,10 @@ pub enum Cmd {
     End(End),
     /// Look at the installed games again.
     Games,
+    /// How the download of what dictation needs is going.
+    Voice(voice::Status),
+    /// Download it again, after it failed.
+    GetVoice,
     Quit,
 }
 
@@ -87,6 +91,8 @@ pub struct Snapshot {
     /// Bigger Picture's controller layout in Steam.
     pub layout: steam::Layout,
     pub update: Update,
+    /// What dictation needs, for the voice model chosen.
+    pub voice: voice::Status,
     pub problem: Option<String>,
 }
 
@@ -397,6 +403,7 @@ pub fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: impl Fn(Out), shown: impl Fn
     }
     (e.out)(Out::Config(e.cfg.clone()));
     e.apply_config();
+    e.get_voice();
     if config::UNREADABLE.load(SeqCst) {
         e.snap.problem = Some(t("Your settings could not be read, so Bigger Picture started with new ones. The old file is kept beside it as settings.unreadable.json.").into());
     }
@@ -564,6 +571,21 @@ impl<F: Fn(Out)> Engine<F> {
         let wanted = !c.shortcuts.is_empty() || c.sofa.hold_start || c.sofa.ending != Ending::Off;
         shortcuts::WANTED.store(wanted, SeqCst);
         keyboard::set_look(c.keyboard);
+        keyboard::set_typing(c.typing);
+    }
+
+    /// Dictation is on, and something it needs is not here yet: download it.
+    fn get_voice(&mut self) {
+        if matches!(self.snap.voice, voice::Status::Getting(_)) {
+            return;
+        }
+        let model = self.cfg.typing.voice_model;
+        self.snap.voice = voice::status(model);
+        if self.cfg.typing.voice && self.snap.voice == voice::Status::Missing {
+            self.snap.voice = voice::Status::Getting(0);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || voice::get(model, |s| drop(tx.send(Cmd::Voice(s)))));
+        }
     }
 
     fn tv(&self) -> Option<&Screen> {
@@ -573,8 +595,12 @@ impl<F: Fn(Out)> Engine<F> {
     fn handle(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Configure(c) => {
+                let voice = c.typing != self.cfg.typing;
                 self.cfg = c;
                 self.apply_config();
+                if voice {
+                    self.get_voice();
+                }
                 let r = config::save(SETTINGS, &self.cfg);
                 self.keep(r);
             }
@@ -654,6 +680,18 @@ impl<F: Fn(Out)> Engine<F> {
                 }
             }
             Cmd::Keyboard => keyboard::toggle(),
+            Cmd::Voice(s) => {
+                let there = s == voice::Status::Ready;
+                self.snap.voice = s;
+                // The other model may have been chosen meanwhile.
+                if there {
+                    self.get_voice();
+                }
+            }
+            Cmd::GetVoice => {
+                self.snap.voice = voice::Status::Missing;
+                self.get_voice();
+            }
             Cmd::CheckLayout => self.layout_seen = None,
             Cmd::CheckUpdate => self.update_seen = None,
             Cmd::Update => match self.snap.update.clone() {

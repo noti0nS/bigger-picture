@@ -308,15 +308,20 @@ impl Canvas {
 
     /// Keeps what was drawn as a picture file, to look at.
     pub fn save(&self, path: &str) -> std::io::Result<()> {
-        let bytes = (self.size.cx * self.size.cy * 4) as usize;
-        let mut out = Vec::with_capacity(54 + bytes);
-        out.extend_from_slice(b"BM");
-        for v in [54 + bytes as u32, 0, 54, 40, self.size.cx as u32, (-self.size.cy) as u32, 1 | 32 << 16, 0, bytes as u32, 0, 0, 0, 0] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        out.extend_from_slice(unsafe { std::slice::from_raw_parts(self.bits, bytes) });
-        std::fs::write(path, out)
+        unsafe { save(self.bits, self.size, path) }
     }
+}
+
+/// Writes the pixels of a `bitmap` of that size to a picture file.
+pub unsafe fn save(bits: *const u8, size: SIZE, path: &str) -> std::io::Result<()> {
+    let bytes = (size.cx * size.cy * 4) as usize;
+    let mut out = Vec::with_capacity(54 + bytes);
+    out.extend_from_slice(b"BM");
+    for v in [54 + bytes as u32, 0, 54, 40, size.cx as u32, (-size.cy) as u32, 1 | 32 << 16, 0, bytes as u32, 0, 0, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(unsafe { std::slice::from_raw_parts(bits, bytes) });
+    std::fs::write(path, out)
 }
 
 /// The start of a line through `points`, up to `part` of its length.

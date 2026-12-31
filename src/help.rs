@@ -74,6 +74,8 @@ const MODES: &[Mode] = &[
             (crate::tn!("D-pad"), crate::tn!("Move the text cursor")),
             (crate::tn!("Menu"), crate::tn!("Enter")),
             (crate::tn!("View"), crate::tn!("Tab")),
+            (crate::tn!("D-pad up"), crate::tn!("Choose one of the words above the keys. A uses it, down goes back")),
+            ("L3", crate::tn!("Dictate, when it is turned on in the settings. A when done, B to cancel")),
             ("R3", crate::tn!("Move it with the left stick, size it with the right. R3 or A when done")),
             ("B", crate::tn!("Close the keyboard")),
         ],

@@ -8,7 +8,7 @@ use crate::i18n::{t, tf};
 use crate::steam::Layout;
 use crate::sys::Screen;
 use crate::theme::*;
-use crate::ui::App;
+use crate::ui::{App, Section};
 use rune::{Align, Color, El, LineCap, Shape, TextStyle, canvas, col, el, row, text};
 use rune_kit::{Kit, Menu, MenuItem, Placement};
 
@@ -389,7 +389,7 @@ fn headset(s: &App, l: Light) -> El {
 fn send_sound(a: &mut App, to: Sound) {
     let known = if to == Sound::Tv { &a.cfg.tv_audio } else { &a.cfg.headset_audio };
     if known.is_empty() {
-        a.settings = true;
+        (a.settings, a.section) = (true, Section::Sound);
     } else if a.snap.active {
         a.tell(Cmd::Sound(to));
     } else {
@@ -514,7 +514,7 @@ fn words(s: &App, k: &Kit, l: Light, n: Now, layer: &mut Vec<El>) -> El {
                 .gap(6.0)
                 .items_start()
                 .child(part(t("The controller cannot run the desktop yet.")).color(l.warn))
-                .child(underlined("layout-fix", t("Add its buttons to Steam"), l.warn).on_press(|a: &mut App| a.settings = true)),
+                .child(underlined("layout-fix", t("Add its buttons to Steam"), l.warn).on_press(|a: &mut App| (a.settings, a.section) = (true, Section::Controller))),
         );
     }
     c

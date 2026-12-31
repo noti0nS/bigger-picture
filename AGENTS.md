@@ -98,6 +98,15 @@ What Bigger Picture does by itself on the sofa is under `sofa`, and all of it is
 - On or off: `hold_start` (hold Xbox to open Big Picture), `wait_tv`, `cover` (the screen shown while things move), `bring_games`, `come_back` (after the TV blinks), `follow_headset`, `battery`, `say_problems`.
 - `ending` is what Xbox + B does: `Ask` (the menu), `Desk`, `Sleep` or `Off`. Their own shortcut on `B` comes first.
 
+The controller keyboard is under `typing`. Left out, words are offered and learned, and dictation is off:
+
+```json
+"typing": { "suggest": true, "learn": true, "voice": false, "voice_model": "Light" }
+```
+
+- `suggest` offers words above the keys, and `learn` counts the words typed on it, in `words.json` beside the program.
+- `voice` turns dictation on. Ask first: at the next start it downloads whisper.cpp (8 MB) and a voice model, `Light` (60 MB, **Fast** in the program) or `Precise` (190 MB). It runs on the PC, without the internet.
+
 Each game's own picture and sound (`games`) is easier to choose in the program, under **Games**.
 
 The person can also have their own controller shortcuts. Ask whether they want any, such as a program they open often. Add `shortcuts` to the same file:
@@ -147,7 +156,7 @@ Open it through `explorer.exe` as shown. Started directly, it can close together
 
 Then ask the person to do these, since only they can see and press them:
 
-1. In the window, check that the picture goes to the TV and where the sound goes. In **Settings**, check the two outputs under **Sound**, and turn on **Start with Windows** if they want it. Do not write that registry entry yourself.
+1. In the window, check that the picture goes to the TV and where the sound goes. In **Settings**, check the two outputs under **Sound**, and turn on **Start with Windows** under **App** if they want it. Do not write that registry entry yourself.
 2. Open Big Picture. It should move to the TV.
 3. Press **Xbox + X**: the sound switches. Press **Xbox + A**: the desktop shows, and again goes back. Tap **Xbox + B** in Big Picture: the menu opens and stays, and **B** closes it. **Y** there opens the mixer, with the volume of the game by itself.
 4. On the desktop, press **Y** with a text box selected: the floating keyboard opens.
@@ -165,7 +174,7 @@ Finish by telling them the buttons (README.md, "Controller") and that **Controll
 | Xbox + B or one of their own shortcuts does nothing in Big Picture, or opens Steam's menu | Their Steam layout is from before 0.5.1 (`--layout` says `old`). In Big Picture, Steam hides the buttons from other programs, so the layout has to send keys. Run `Apply-SteamLayout.ps1` again |
 | The menu shows no battery, or words in place of a percentage | The controller does not tell Windows more than that. With a USB receiver of its own it often says nothing; on Bluetooth it usually gives a percentage |
 | A program is not in the mixer | It has not opened a sound yet. It appears by itself when it does |
-| Holding Xbox does not open Big Picture | The controller is not reporting its Xbox button (use XInput mode), or **Hold Xbox to start** is off in **Settings**, **On the sofa** |
+| Holding Xbox does not open Big Picture | The controller is not reporting its Xbox button (use XInput mode), or **Hold Xbox to start** is off in **Settings**, **Controller** |
 | The menu or a notice does not show over a game | The game is in exclusive full screen. Choose borderless in its settings |
 | A game stays on the monitor | Same: it keeps its own screen. Choose the TV in the game's picture settings |
 | "Another program is using one of these shortcuts" | Something else holds Ctrl+Alt+F5, F6, F7 or F8. The controller buttons send those keys, so close it or change its shortcut |
@@ -173,8 +182,10 @@ Finish by telling them the buttons (README.md, "Controller") and that **Controll
 | "... is not connected" | That TV or headset is off. Turn it on and try again |
 | "Choose which screen is your TV first" | `tv` is empty in `settings.json`; choose it in the window |
 | "Big Picture is already open" | It was open before Bigger Picture. Press **Move it to the TV** |
-| After Big Picture, the wrong screen is the main one or the sound is wrong | It goes back to how things were before, which may have been wrong already. In **Settings**, **When Big Picture closes**, choose the main screen and the sound |
-| An update fails | The reason shows under **Bigger Picture version** in **Settings**; the installer's output is in `%TEMP%\tv-mode-update\install.log` |
+| After Big Picture, the wrong screen is the main one or the sound is wrong | It goes back to how things were before, which may have been wrong already. In **Settings**, **Big Picture**, **When Big Picture closes**, choose the main screen and the sound |
+| An update fails | The reason shows under **Bigger Picture version** in **Settings**, **App**; the installer's output is in `%TEMP%\tv-mode-update\install.log` |
+| L3 on the keyboard does nothing | Dictation is off in **Settings**, **Keyboard**, or the field is for a password |
+| Dictation does not start, or hears nothing | **Settings**, **Keyboard** shows the download and why it failed. Then check the microphone in Windows Settings, Sound, and Privacy, Microphone. It may need the x64 Visual C++ Redistributable from microsoft.com |
 | The floating keyboard ignores the controller | It reads XInput and the DualSense, so any other controller must be Xbox-style or in XInput mode |
 
 It updates itself from GitHub releases (README.md, "Update or remove"). `"TV Mode.exe" --update` prints the version and any newer one. To remove it, follow the same section.
@@ -186,6 +197,7 @@ It updates itself from GitHub releases (README.md, "Update or remove"). `"TV Mod
 - Run `cargo test` before finishing. Check the look in both themes with `--scene <name> --theme light --snap out.png` (and `--theme dark`), which opens no window and does not disturb a running copy.
 - Rune's revision is pinned, and its patches in `Cargo.toml` must use the same one.
 - What shows on the TV is drawn by `src/overlay.rs`, not by Rune. Check it with `--overlay <name> out.bmp`.
+- Some tests run only when asked: `TV_MODE_TEST_PAD=<file> cargo test -- --ignored types_into` types into a window of its own, and `the_microphone_opens` opens the microphone for a moment. `the_downloads_arrive` downloads the voice models.
 - To try a session without touching Steam, screens or sound: a copy in a scratch folder, with `make_main` off and `sound` on `Leave`, and the `TV_MODE_TEST_...` variables in README.md, "Code".
 - Never end a running Bigger Picture that has a `before.json` beside it: Big Picture is on the TV and the screens have not been put back.
 - Try changes to `steam/Apply-SteamLayout.ps1` with `-OutDir`, or with `-SteamDir` pointing to a copy. Do not restart someone's Steam to test.
