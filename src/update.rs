@@ -6,7 +6,7 @@ use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows::core::{PCWSTR, w};
 
-const LATEST: &str = "https://api.github.com/repos/noti0nS/tv-mode/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/noti0nS/bigger-picture/releases/latest";
 const ZIP: &str = "TV-Mode-windows-x64.zip";
 const NO_WINDOW: u32 = 0x0800_0000;
 const BREAKAWAY: u32 = 0x0100_0000;

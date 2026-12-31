@@ -27,7 +27,7 @@ It needs 64-bit Windows 10 or 11 and Steam, signed in at least once. If Bigger P
 ```powershell
 $dir = Join-Path $env:TEMP "tv-mode-$(Get-Random)"
 New-Item -ItemType Directory $dir | Out-Null
-$url = 'https://github.com/noti0nS/tv-mode/releases/latest/download/TV-Mode-windows-x64.zip'
+$url = 'https://github.com/noti0nS/bigger-picture/releases/latest/download/TV-Mode-windows-x64.zip'
 Invoke-WebRequest $url -OutFile "$dir\tv.zip" -UseBasicParsing
 Invoke-WebRequest "$url.sha256" -OutFile "$dir\tv.sha256" -UseBasicParsing
 (Get-FileHash "$dir\tv.zip").Hash -eq ((Get-Content "$dir\tv.sha256") -split ' ')[0]

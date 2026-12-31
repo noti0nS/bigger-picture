@@ -6,7 +6,7 @@ Puts Steam Big Picture on the TV when it opens, sends the sound where you want i
 
 You need Windows 10 or 11 (64-bit), Steam, a TV connected as a screen, and an Xbox-style controller or a PlayStation 5 DualSense.
 
-1. Download [TV-Mode-windows-x64.zip](https://github.com/noti0nS/tv-mode/releases/latest/download/TV-Mode-windows-x64.zip).
+1. Download [TV-Mode-windows-x64.zip](https://github.com/noti0nS/bigger-picture/releases/latest/download/TV-Mode-windows-x64.zip).
 2. Right-click it, choose **Extract All**, and open the new folder.
 3. Double-click **Install.cmd**. The program is not signed, so Windows may warn you: choose **More info**, then **Run anyway**.
 4. It installs the controller buttons in Steam. If Steam is closed, this happens by itself. If it is open, it asks first: answer `y`, and Steam closes and reopens, so close any game first.
@@ -17,7 +17,7 @@ It goes in the `TVMode` folder inside your user folder, with a shortcut on the d
 
 Bigger Picture used to be called TV Mode. The program, its folder and the download keep the old name (`TV Mode.exe`, `TVMode`, `TV-Mode-windows-x64.zip`), so copies already installed go on updating by themselves.
 
-**Using an AI assistant?** Ask it: "Install Bigger Picture from https://github.com/noti0nS/tv-mode for me, following its AGENTS.md."
+**Using an AI assistant?** Ask it: "Install Bigger Picture from https://github.com/noti0nS/bigger-picture for me, following its AGENTS.md."
 
 ## Controller
 
