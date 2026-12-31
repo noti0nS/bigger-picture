@@ -198,7 +198,7 @@ fn devices() -> String {
     serde_json::to_string_pretty(&all).unwrap_or_default()
 }
 
-/// Whether the controller layout is in Steam, as JSON: `ready`, `old` or `missing` for each kind.
+/// Whether the controller layout is in Steam, as JSON: `ready`, `old`, `off` or `missing` for each kind.
 fn layout() -> String {
     let all = match steam::layout() {
         steam::Layout::Found(parts, own) => {

@@ -20,6 +20,8 @@ pub enum Part {
     Ready,
     /// From before 0.5.1: Xbox + B and your own shortcuts do not work in Big Picture.
     Old,
+    /// In place, but Steam Input is off for the desktop on this PC, so Steam loads an empty layout instead.
+    Off,
     Missing,
 }
 
@@ -54,7 +56,24 @@ pub fn layout() -> Layout {
     let Some(steam) = steam_dir() else { return Layout::NoSteam };
     let Some(account) = account(&steam) else { return Layout::NoAccount };
     let cfg = steam.join("steamapps\\common\\Steam Controller Configs").join(account.to_string()).join("config");
-    Layout::Found(KINDS.map(|(kind, _)| part(&cfg, kind)), own_layouts(&cfg))
+    let local = std::fs::read(steam.join("userdata").join(account.to_string()).join("config\\localconfig.vdf")).unwrap_or_default();
+    let off = desktop_off(&String::from_utf8_lossy(&local));
+    let parts = KINDS.map(|(kind, _)| match part(&cfg, kind) {
+        Part::Ready if off => Part::Off,
+        p => p,
+    });
+    Layout::Found(parts, own_layouts(&cfg))
+}
+
+/// Steam's switch for Steam Input on the desktop, which each PC keeps for itself: 0 is off. Without
+/// an entry it counts as on.
+fn desktop_off(localconfig: &str) -> bool {
+    let app = format!("\"{DESKTOP}\"");
+    localconfig.match_indices(&app).any(|(at, _)| {
+        let Some(body) = localconfig[at + app.len()..].trim_start().strip_prefix('{') else { return false };
+        let own = body.split(['{', '}']).next().unwrap_or_default();
+        value(own, "UseSteamControllerConfig").as_deref() == Some("0")
+    })
 }
 
 /// Controllers with a desktop or Xbox button layout made for that one controller. Steam uses it
@@ -228,6 +247,20 @@ mod tests {
         assert!(!xbox_only.ready() && !xbox_only.stops(false) && xbox_only.stops(true));
         assert!(found([Part::Missing, Part::Ready, Part::Ready]).stops(false));
         assert!(!found([Part::Ready; 3]).stops(true));
+    }
+
+    #[test]
+    fn steam_input_off_for_the_desktop_is_noticed() {
+        let with = |n| format!("\"apps\"\n{{\n\t\"413080\"\n\t{{\n\t\t\"UseSteamControllerConfig\"\t\t\"{n}\"\n\t\t\"SteamControllerRumble\"\t\t\"-1\"\n\t}}\n}}\n");
+        assert!(desktop_off(&with(0)));
+        assert!(!desktop_off(&with(2)));
+        // Another game's, a mention that is not an entry, and none at all.
+        assert!(!desktop_off(&with(0).replace("413080", "307690")));
+        assert!(!desktop_off("\"x\" \"413080\" \"730\" { \"UseSteamControllerConfig\" \"0\" }"));
+        assert!(!desktop_off("\"413080\" { } \"730\" { \"UseSteamControllerConfig\" \"0\" }"));
+        assert!(!desktop_off(""));
+        // It stops every controller, so it is said with or without a DualSense.
+        assert!(Layout::Found([Part::Off; 3], Vec::new()).stops(false));
     }
 
     #[test]

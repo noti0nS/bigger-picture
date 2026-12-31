@@ -46,6 +46,14 @@ jobs:
               if (-not (Select-String -Quiet 'F5, Keyboard' "$dir\layout\$t.vdf")) { throw "No desktop layout for $t." }
               if (-not (Select-String -Quiet 'F9, TV Mode menu' "$dir\layout\chords_$t.vdf")) { throw "No Xbox button layout for $t." }
           }
+          # Installed into a stand-in for Steam that has Steam Input off for the desktop, and taken back.
+          $local = "$dir\steam\userdata\1\config\localconfig.vdf"
+          New-Item -ItemType Directory (Split-Path $local) | Out-Null
+          Set-Content $local '"apps" { "413080" { "UseSteamControllerConfig" "0" } "730" { "UseSteamControllerConfig" "0" } }'
+          & "$dir\TVMode\Apply-SteamLayout.ps1" -SteamDir "$dir\steam" -Account 1
+          if (-not (Select-String -Quiet -SimpleMatch '"413080" { "UseSteamControllerConfig" "2" } "730" { "UseSteamControllerConfig" "0" }' $local)) { throw 'Steam Input was not turned on for the desktop alone.' }
+          & "$dir\TVMode\Apply-SteamLayout.ps1" -SteamDir "$dir\steam" -Account 1 -Undo
+          if (-not (Select-String -Quiet -SimpleMatch '"413080" { "UseSteamControllerConfig" "0" }' $local)) { throw 'Undo did not turn it off again.' }
       - name: Draft release
         if: github.ref_type == 'tag'
         shell: pwsh

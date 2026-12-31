@@ -289,6 +289,7 @@ fn layout_setting(s: &App, k: &Kit) -> El {
             true,
             install(t("Install")),
         ),
+        _ if old.is_empty() => (t("Steam Input is off for the desktop, so controllers do nothing there. Install turns it on.").to_string(), true, install(t("Install"))),
         _ => (
             tf("From an older Bigger Picture for {kinds} controllers: Xbox + B and your own shortcuts do not work in Big Picture.", &[("kinds", &listed(&old))]),
             true,
@@ -667,6 +668,11 @@ pub const SCENES: &[(&str, fn(&mut App))] = &[
     ("layout-missing", |a| {
         example(a);
         a.snap.layout = Layout::Found([Part::Ready, Part::Missing, Part::Ready], Vec::new());
+    }),
+    ("layout-off", |a| {
+        example(a);
+        a.settings = true;
+        a.snap.layout = Layout::Found([Part::Off; 3], Vec::new());
     }),
     ("layout-own", |a| {
         example(a);

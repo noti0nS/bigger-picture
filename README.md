@@ -91,7 +91,7 @@ Bigger Picture does these by itself. Each one can be turned off in **Settings**,
 ## If something is wrong
 
 - **Xbox + A opens the Windows Game Bar too**: turn off the controller button for it in Windows Settings, Gaming, Game Bar.
-- **Buttons do nothing, or only on one controller**: check that Steam is running, then look at **Steam controller layout** in the app's **Settings** and press **Install** or **Update** if it shows one. Steam keeps a separate layout for Xbox One and Series controllers, including the ones licensed by Xbox, one for Xbox 360 and other XInput controllers, and one for the DualSense. After updating from a version without DualSense support, press **Install** there once.
+- **Buttons do nothing, or only on one controller**: check that Steam is running, then look at **Steam controller layout** in the app's **Settings** and press **Install** or **Update** if it shows one. Steam keeps a separate layout for Xbox One and Series controllers, including the ones licensed by Xbox, one for Xbox 360 and other XInput controllers, and one for the DualSense. After updating from a version without DualSense support, press **Install** there once. If it says Steam Input is off for the desktop, **Install** turns it on: Steam keeps that switch for each PC.
 - **Xbox + A opens Steam's quick access menu, or the layout says a controller "has a layout of its own"**: a desktop or Xbox button layout was made in Steam for that one controller, and Steam uses it in place of Bigger Picture's. Press **Install** beside **Steam controller layout**: it takes those out (they are backed up) so Bigger Picture's applies.
 - **Xbox + B does nothing in Big Picture, or opens Steam's menu**: your Steam layout is from before 0.5.1. Press **Update** beside **Steam controller layout**. The same goes for your own shortcuts.
 - **The menu shows behind the game**: nothing can be drawn over a game in exclusive full screen. Use borderless or windowed full screen in the game.
@@ -113,7 +113,7 @@ To remove it, turn off **Start with Windows** in the app's **Settings**, quit it
 
 ## The Steam buttons
 
-`Apply-SteamLayout.ps1` closes Steam, backs up the current layouts, writes the new ones and reopens Steam. It finds Steam and the signed-in account by itself, and keeps the Xbox-button combinations already in use, changing only A, X and B. When Steam has no Xbox-button layout to build on, it uses Bigger Picture's own. It replaces the desktop layout. `-OutDir <folder>` writes the files to a folder to look at, without touching Steam. `TV Mode.exe --layout` says whether the layout is in place for each kind of controller.
+`Apply-SteamLayout.ps1` closes Steam, backs up the current layouts, writes the new ones and reopens Steam. It finds Steam and the signed-in account by itself, and keeps the Xbox-button combinations already in use, changing only A, X and B. When Steam has no Xbox-button layout to build on, it uses Bigger Picture's own. It replaces the desktop layout, and turns on Steam Input for the desktop if it is off. `-OutDir <folder>` writes the files to a folder to look at, without touching Steam. `TV Mode.exe --layout` says whether the layout is in place for each kind of controller.
 
 ## Build
 

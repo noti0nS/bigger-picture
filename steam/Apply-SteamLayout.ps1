@@ -3,6 +3,7 @@
 #   -Undo              put back the newest backup
 #   -Account <number>  another Steam account on this PC (default: the one signed in, or the last one)
 #   -SteamDir <folder> another Steam folder (default: the installed one)
+# It also turns on Steam Input for the desktop if it is off on this PC.
 # Steam rewrites these files while it runs, so this closes Steam first and reopens it after.
 param([string]$OutDir, [switch]$Undo, [string]$Account, [string]$SteamDir)
 $ErrorActionPreference = 'Stop'
@@ -269,6 +270,19 @@ function Set-Autosave([string]$text, [string]$app) {
     $text.Insert($text.LastIndexOf('}'), "`t$entry`n")
 }
 
+# Steam Input can be off for the desktop on this PC. Steam then loads an empty layout there and never
+# this one. 0 is off and 2 is on. The file holds more than this, so every other byte stays as it is.
+$local = "$steam\userdata\$Account\config\localconfig.vdf"
+function Switch-DesktopInput([string]$old, [string]$new) {
+    if (-not (Test-Path $local)) { return $false }
+    $bytes = [Text.Encoding]::GetEncoding(28591)
+    $text = $bytes.GetString([IO.File]::ReadAllBytes($local))
+    $changed = [regex]::Replace($text, "(`"413080`"\s*\{[^{}]*`"UseSteamControllerConfig`"\s*)`"$old`"", "`${1}`"$new`"")
+    if ($changed -ceq $text) { return $false }
+    [IO.File]::WriteAllBytes($local, $bytes.GetBytes($changed))
+    $true
+}
+
 if ($OutDir) {
     New-Item -ItemType Directory -Force $OutDir | Out-Null
     foreach ($t in $types) { [IO.File]::WriteAllText("$OutDir\$t.vdf", (Get-Layout $t), $utf8) }
@@ -305,6 +319,7 @@ try {
             if (Test-Path "$($from.FullName)\$t.vdf") { Copy-Item "$($from.FullName)\$t.vdf" "$cfg\413080" -Force }
             if (Test-Path "$($from.FullName)\chords_$t.vdf") { Copy-Item "$($from.FullName)\chords_$t.vdf" "$cfg\443510\$t.vdf" -Force }
         }
+        if (Test-Path "$($from.FullName)\desktop-input-was-off.txt") { [void](Switch-DesktopInput '2' '0') }
         "Put back the layout settings from $($from.Name)."
     }
     else {
@@ -323,6 +338,10 @@ try {
             $text = [IO.File]::ReadAllText($f.FullName)
             [IO.File]::WriteAllText("$to\$($f.Name)", $text, $utf8)
             [IO.File]::WriteAllText($f.FullName, (Remove-Own $text), $utf8)
+        }
+        if (Switch-DesktopInput '0' '2') {
+            [IO.File]::WriteAllText("$to\desktop-input-was-off.txt", 'Steam Input was off for the desktop. -Undo turns it off again.', $utf8)
+            'Turned on Steam Input for the desktop.'
         }
         "Layout installed. Backup: $to"
     }

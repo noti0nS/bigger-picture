@@ -125,7 +125,7 @@ See whether they are already there:
 & "$env:USERPROFILE\TVMode\TV Mode.exe" --layout | Out-String
 ```
 
-It prints `ready`, `old` or `missing` for `controller_xbox360` (Xbox 360 and most other controllers in XInput mode), `controller_xboxone` (Xbox One and Series, and controllers licensed by Xbox) and `controller_ps5` (DualSense). If all are `ready` and `own_layouts` is empty, skip this step.
+It prints `ready`, `old`, `off` (Steam Input is off for the desktop on this PC) or `missing` for `controller_xbox360` (Xbox 360 and most other controllers in XInput mode), `controller_xboxone` (Xbox One and Series, and controllers licensed by Xbox) and `controller_ps5` (DualSense). If all are `ready` and `own_layouts` is empty, skip this step.
 
 Say this before running it: Steam will close and reopen, any running game has to be closed, and their current Steam desktop layout for Xbox and DualSense controllers is replaced. A backup is kept.
 
@@ -158,7 +158,7 @@ Finish by telling them the buttons (README.md, "Controller") and that **Controll
 
 | What they see | Cause and fix |
 |---|---|
-| The controller does nothing on the desktop, or Xbox + A only switches Steam's focus | Steam is closed, or the layout is missing for that kind of controller: see **Steam controller layout** in the program, or `--layout` |
+| The controller does nothing on the desktop, or Xbox + A only switches Steam's focus | Steam is closed, the layout is missing for that kind of controller, or Steam Input is off for the desktop (`--layout` says `off`): see **Steam controller layout** in the program. Installing the layout puts the last two right |
 | Xbox + A opens Steam's quick access menu while `--layout` shows `ready` | A layout made in Steam for that one controller replaces Bigger Picture's. `--layout` lists it under `own_layouts`; `Apply-SteamLayout.ps1` takes it out, with a backup |
 | Xbox + A also opens the Windows Game Bar | Turn off its controller button in Windows Settings, Gaming, Game Bar |
 | One of their own shortcuts does nothing | Open **Your shortcuts** and press **Try**. If that works, the controller is not reporting its Xbox button: use XInput mode |
